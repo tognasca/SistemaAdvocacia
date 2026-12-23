@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: advocacia
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?Configure PG_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U advocacia"]
+      interval: 5s
+      retries: 15
+  web:
+    build: .
+    restart: unless-stopped
+    ports: ["127.0.0.1:5280:8080"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB: Host=postgres;Database=advocacia;Username=advocacia;Password=${PG_PASSWORD}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Configure ADMIN_PASSWORD}
+      OFFICE: ${OFFICE:-aurora}
+      DATAJUD_KEY: ${DATAJUD_KEY:-}
+      SYNC_MINUTES: ${SYNC_MINUTES:-360}
+    volumes:
+      - keys:/home/app/.aspnet/DataProtection-Keys
+volumes:
+  postgres:
+  keys:
