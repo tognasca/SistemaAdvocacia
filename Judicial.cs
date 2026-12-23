@@ -43,7 +43,7 @@ class Judicial(HttpClient http,IConfiguration cfg):IJudicialProcessProvider{
 class MonitorJud(IServiceScopeFactory scopes,IConfiguration cfg,ILogger<MonitorJud> log):BackgroundService{
  public static int Interval(IConfiguration config)=>int.TryParse(config["SYNC_MINUTES"],out var value)&&value is 0 or 30 or 60 or 360 or 720 or 1440?value:360;
  protected override async Task ExecuteAsync(CancellationToken stop){
- if(Office.Local||string.IsNullOrEmpty(cfg["DATAJUD_KEY"]))return;
+ if(Office.Local)return;
  if(Interval(cfg)==0)return;
  using var timer=new PeriodicTimer(TimeSpan.FromMinutes(Interval(cfg)));
  while(await timer.WaitForNextTickAsync(stop)){
@@ -51,14 +51,24 @@ class MonitorJud(IServiceScopeFactory scopes,IConfiguration cfg,ILogger<MonitorJ
  using var scope=scopes.CreateScope();
  var d=scope.ServiceProvider.GetRequiredService<Office>();
  var site=cfg["OFFICE"]??"aurora";
+ var djen=d.Rows.Any(x=>x.Site==site&&x.Kind=="Monitoramento"&&x.Status=="Ativo");
+ var datajud=!string.IsNullOrWhiteSpace(cfg["DATAJUD_KEY"]);
+ if(!djen&&!datajud)continue;
  foreach(var id in d.Rows.Where(x=>x.Kind=="Processos"&&x.Site==site&&x.Status=="Ativo").Select(x=>x.Id).ToList()){
+ foreach(var source in new[]{"DataJud","DJEN"}){
+ if(source=="DJEN"?!djen:!datajud)continue;
  using var unit=scopes.CreateScope();
  var db=unit.ServiceProvider.GetRequiredService<Office>();
  try{
- await unit.ServiceProvider.GetRequiredService<Judicial>().Pull(db.Rows.Single(x=>x.Id==id),db);
+ var proc=db.Rows.SingleOrDefault(x=>x.Site==site&&x.Id==id&&x.Status=="Ativo");
+ if(proc==null)continue;
+ if(source=="DataJud")await unit.ServiceProvider.GetRequiredService<Judicial>().Pull(proc,db);
+ else await unit.ServiceProvider.GetRequiredService<External>().Import(proc,db,"DJEN");
+ db.Add(new Item{Site=site,Kind="Auditoria",Title="Monitoramento · "+source,Body=id.ToString(),Status="Concluído"});
  await db.Commit();
  }catch{log.LogWarning("Falha de sincronização {Id}",id);}
  await Task.Delay(1500,stop);
+ }
  }
  }catch(Exception e){log.LogError(e,"Falha no ciclo judicial");}
  }

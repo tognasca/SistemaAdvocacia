@@ -34,10 +34,27 @@ O monitor consulta processos ativos em PostgreSQL. SYNC_MINUTES aceita 0 (manual
 
 Com Node 24 e Chrome, instale Playwright 1.58.2 e execute `node test.cjs` contra uma instância de demonstração isolada. BASE define a URL e PLAYWRIGHT permite indicar o caminho do módulo local. O teste cria dados sintéticos. A automação do GitHub está em .github/workflows/check.yml.
 
-## Limites antes de produção
+## Operação por escritório
 
-- Completar arquitetura Next.js/TypeScript, Identity, permissões por profissional, MFA, recuperação e revogação de acesso, retenção de dados, varredura de anexos e auditoria de segurança. A versão atual usa autenticação por cookie e PasswordHasher do Identity.
-- Completar equipe, páginas por área, SEO, consentimentos e textos reais com revisão jurídica e de privacidade. Confirmar identificação e registro profissional antes da publicação.
-- Expandir agendamento, CRM, notificações, gestão de documentos, gestão financeira e assinaturas SaaS. Não há contratação, cobrança ou disparos automáticos.
-- Homologar DataJud e implementar demais provedores autorizados, captura de intimações, webhooks, fila transacional, monitoramento de custos e resumos por IA. O WhatsApp funciona por link após configurar o número.
-- Validar Docker, restauração de backup, HTTPS, domínio, Cloudflare, proteção de chaves, acessibilidade e desempenho em ambiente de homologação. O repositório é local.
+Cada implantação usa projeto Compose, porta, banco, chaves de sessão e arquivo de configuração independentes. Copie .env.example para .env.aurora, defina OFFICE=aurora, uma WEB_PORT exclusiva e credenciais próprias. Use uma máquina com Docker Compose e execute `pwsh -File deploy.ps1 -Office aurora`. Para habilitar o túnel, configure um token exclusivo, crie a rota para http://web:8080 no painel Cloudflare e acrescente -Tunnel ao comando. Confirme o domínio HTTPS, o login, o cookie de sessão e o isolamento antes de liberar acesso. Não reutilize credenciais ou nomes de volume entre escritórios. O script usa um projeto chamado adv-aurora. Não misture com instalações anteriores iniciadas sem nome de projeto.
+
+### Recuperação
+
+O perfil backup executa pg_dump ao iniciar e a cada 24 horas. A validação do catálogo pelo pg_restore não equivale a um teste de restauração. Os arquivos ficam no volume backups por aproximadamente 30 dias. Mantenha cópias externas cifradas e proteja o volume keys. Para ensaiar restauração, copie um dump para um ambiente isolado e restaure em um banco vazio com pg_restore --exit-on-error --no-owner -d banco_teste arquivo.dump. Compare contagens e execute os testes antes de qualquer troca de origem. Nunca use o banco de produção na suíte.
+
+### Atendimento e gestão
+
+- Contato permite confirmar a reunião para um cliente de mesmo e-mail. Uma data solicitada não garante reserva. A agenda bloqueia horários iniciais iguais.
+- Cadastre profissionais em Equipe e publique os perfis autorizados. Em Clientes, Bloqueado encerra o acesso nas requisições seguintes. O cliente altera a senha pelo portal.
+- Financeiro registra cobranças em reais. Os pagamentos são lançamentos manuais em centavos. Recebimentos parciais atualizam o saldo e o painel destaca valores atrasados. Não há movimentação bancária. Assinatura registra o plano contratado e sua situação administrativa, sem débito recorrente automático.
+- Contratos começam em rascunho. Ao compartilhar, o cliente pode registrar leitura. Não há assinatura digital.
+- Na aba Integrações, o indicador de configuração não testa a resposta da API. A agenda do monitor é definida por SYNC_MINUTES. A opção DJEN fica desligada até ser ativada. Consultas de processos sigilosos são bloqueadas. A sincronização não substitui conferência oficial. Consultas externas podem ter custo.
+- DataJud usa DATAJUD_KEY. A consulta DJEN lê a primeira página com até 100 registros. Escavador usa ESCAVADOR_KEY e a rota de movimentações por CNJ. Codilo requer CODILO_KEY e uma URL HTTPS contratada com marcador {cnj} e resposta normalizada em lista ou items, contendo id, texto, data e tipo. Confirme os contratos e a paginação antes de operar. As fontes comerciais são manuais.
+- Para resumos, defina OPENAI_API_KEY, OPENAI_MODEL e AI_ENABLED=true apenas após autorização de tratamento. O envio é manual por registro, com confirmação. O resultado vai para Interno. Revise antes de comunicar. Não há definição automática de prazos.
+- E-mails requerem SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD e SMTP_FROM. Para o segundo fator, valide o envio e configure ADMIN_EMAIL antes de ativar EMAIL_MFA=true. Códigos expiram em cinco minutos. Use uma réplica por escritório, pois os desafios ficam na memória do processo.
+- WhatsApp requer WA_PHONE_ID, WA_TOKEN, WA_VERSION e WA_TEMPLATE aprovado em pt_BR sem parâmetros. O cliente autoriza ou cancela em Avisos. O trabalhador consulta o consentimento antes de enviar. A fila exige PostgreSQL e uma única réplica. A situação Enviado significa aceitação pelo provedor, sem confirmação de entrega. Verifique falhas em Envios e reenvie se necessário. Não inclua informações processuais no modelo.
+- Dados de acesso ficam no ambiente do servidor. Não cole segredos em tickets, arquivos versionados ou no navegador.
+
+## Antes da comercialização
+
+Consulte VALIDACAO.md. A implementação mantém ASP.NET Core, EF Core e frontend em JavaScript. Não há migração para Next.js, controle granular de equipe, recuperação de conta autônoma, administração global de múltiplos planos, cobrança recorrente por gateway, webhooks comerciais, assinatura certificada ou antivírus de anexos. Não publique dados reais antes de revisão técnica e jurídica.

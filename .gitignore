@@ -4,3 +4,7 @@ data/
 .env
 *.log
 playwright-report/
+.env.*
+!.env.example
+*.dump
+node_modules/

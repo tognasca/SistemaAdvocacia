@@ -4,3 +4,6 @@ data
 .git
 .env
 *.log
+.env.*
+*.dump
+node_modules/

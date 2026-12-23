@@ -34,17 +34,54 @@ app.innerHTML=`<header>${brand()}<nav><a href="#areas">Áreas de atuação</a><a
 <section class="hero"><div><small>ADVOCACIA CONSULTIVA E CONTENCIOSA</small><h1>Clareza para<br>decisões <i>que<br>importam.</i></h1><p>${esc(site.body)}</p>${button('Solicitar atendimento  ↗','Contato','gold')} ${button('Acompanhar processo →','login','link')}</div><img src="/portico.svg" alt=""></section>
 <section id="areas"><small>01 &nbsp; / &nbsp; ESPECIALIDADES</small><h2>Áreas de atuação</h2><div class="grid">${Object.keys(areas).map((a,i)=>button('0'+(i+1)+'　'+a+' ↗',a,'area')).join('')}</div></section>
 <section id="sobre"><small>02 &nbsp; / &nbsp; O ESCRITÓRIO</small><h2>${esc(site.title)} Advocacia</h2><p>${esc(site.body)}</p><p>Na primeira conversa, ouvimos seu relato e identificamos os documentos necessários. Pelo portal, você pode acompanhar as etapas do processo e falar diretamente com a equipe.</p>
+${rows('Equipe').length?'<h3>Equipe</h3><div class="cards">'+rows('Equipe').map(x=>'<article><h3>'+esc(x.title)+'</h3><p>'+esc(x.body)+'</p></article>').join('')+'</div>':''}
 ${rows('Artigos').map(x=>`<details><summary>${esc(x.title)}</summary><p>${esc(x.body)}</p></details>`).join('')}</section>
 <footer id="contato">${brand()}${button('Agendar conversa','Contato','gold')}${site.owner?`<a href="https://wa.me/${site.owner}">WhatsApp ↗</a>`:''}${button('Privacidade','privacy','link')}${state.demo?'<small>DEMONSTRAÇÃO · DADOS FICTÍCIOS</small>':''}</footer>`}
-const statuses={Contato:['Em contato','Qualificado','Agendado','Contratado','Arquivado'],Movimentos:['Publicado','Em revisão'],Artigos:['Publicado','Rascunho'],Processos:['Ativo','Pausado','Sigiloso','Arquivado'],Agenda:['Confirmado','Cancelado','Realizado'],Prazos:['Em revisão','Validado','Cumprido'],Publicações:['Em análise','Tratada'],Mensagens:['Lida','Respondida']}
-const fmt=d=>d?new Date(d).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):''
+const money=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(n/100)
+const paid=x=>rows('Pagamentos').filter(y=>y.parent===x.id).reduce((s,y)=>s+Number(y.amount),0)
+const balance=x=>Number(x.amount)-paid(x)
+const overdue=x=>balance(x)>0&&Date.parse(x.date+'T23:59:59')<Date.now()
+function finance(){
+ const bills=rows('Financeiro')
+ return '<div class="stats">'+[['Recebido',bills.reduce((s,x)=>s+paid(x),0)],['A receber',bills.reduce((s,x)=>s+balance(x),0)],['Em atraso',bills.filter(overdue).reduce((s,x)=>s+balance(x),0)]].map(([label,n])=>'<div><small>'+label+'</small><h3>'+money(n)+'</h3></div>').join('')+'</div>'
+}
+function integrationPanel(){
+ return button('Configurar monitoramento','Monitoramento','gold')+'<p>Escritório · '+esc(state.office)+'</p><p>Os indicadores mostram a configuração local. A disponibilidade de cada provedor depende da conta e do serviço externo.</p><div class="cards">'+Object.entries(state.integrations).map(([name,on])=>'<article><h3>'+name+'</h3><b>'+(on?(name==='DJEN'?'Consulta manual':'Configurado'):'Sem configuração')+'</b></article>').join('')+'</div><p>Segundo fator por e-mail · '+(state.mfa?'Ativo':'Desativado')+'</p>'
+}
+function extras(x){
+ const k=x.kind
+ let out=''
+ if(x.amount)out+='<p class="amount">'+money(x.amount)+(k==='Financeiro'?'<br>Saldo '+money(balance(x))+(overdue(x)?' · Em atraso':''):'')+'</p>'
+ if(!state.staff)return out+(k==='Contratos'&&x.status==='Compartilhado'?button('Confirmar leitura','Aceite:'+x.id):'')
+ if(k==='Financeiro'&&balance(x)>0)out+=button('Registrar pagamento','Receber:'+x.id)
+ if(k==='Contato')out+=button('Confirmar reunião','Agendar:'+x.id)
+ if(k==='Envios'&&x.status==='Falha')out+=button('Reenviar','Reenviar:'+x.id)
+ if(k==='Processos'&&x.status!=='Sigiloso')out+=button('Buscar publicações e movimentos','Importar:'+x.id)
+ if(['Movimentos','Publicações'].includes(k)&&state.integrations.OpenAI)out+=button('Gerar resumo interno','Resumo:'+x.id)
+ return out
+}
+function operation(k,x){
+ let content='<input type="hidden" name="id" value="'+x.id+'">'
+ if(k==='Receber')content+='<p>Saldo '+money(balance(x))+'</p>'+F('reais','Valor recebido (R$)','text',(balance(x)/100).toFixed(2).replace('.',','))+F('body','Forma de pagamento',['Pix','Transferência','Cartão','Dinheiro','Outro'])
+ if(k==='Agendar')content+=F('date','Data e horário confirmados','datetime-local',x.date)
+ if(k==='Aceite')content+='<p>Confirmar que você leu o contrato? Este registro não equivale a uma assinatura digital.</p>'
+ if(k==='Importar')content+=F('source','Fonte de consulta',['DJEN','Escavador','Codilo'].filter(s=>state.integrations[s]))+'<p>Consulta externa para este processo. O fornecedor pode cobrar pelo uso. Verifique a autorização e a cobertura.</p>'
+ if(k==='Resumo')content+='<label><input required type="checkbox" name="consent"> Autorizo enviar o título e o texto deste registro à OpenAI. Conferi os dados e a autorização do cliente.</label><p>O rascunho ficará em Interno para revisão.</p>'
+ form(k,content,'Confirmar')
+}
+function schedule(){
+ const dates=state.rows.filter(x=>['Prazos','Agenda'].includes(x.kind)&&!['Cumprido','Cancelado','Realizado'].includes(x.status)).sort((a,b)=>a.date.localeCompare(b.date)).slice(0,5)
+ return dates.length?'<h3>Agenda e prazos em aberto</h3><div class="schedule">'+dates.map(x=>button(fmt(x.date)+' · '+x.title,'tab:'+x.kind)).join('')+'</div>':''
+}
+const statuses={Clientes:['Bloqueado','Ativo'],Contratos:['Compartilhado','Arquivado'],Equipe:['Publicado','Rascunho'],Assinatura:['Ativa','Suspensa','Cancelada'],Contato:['Em contato','Qualificado','Agendado','Contratado','Arquivado'],Movimentos:['Publicado','Em revisão'],Artigos:['Publicado','Rascunho'],Processos:['Ativo','Pausado','Sigiloso','Arquivado'],Agenda:['Confirmado','Cancelado','Realizado'],Prazos:['Em revisão','Validado','Cumprido'],Publicações:['Em análise','Tratada'],Mensagens:['Lida','Respondida']}
+const fmt=d=>d?new Date(d.length===10?d+'T12:00':d).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):''
 function card(x){
 let k=x.kind,proc=state.rows.find(y=>y.id===x.parent)
 return `<article><small>${esc(k)} · ${esc(fmt(x.date||x.created))}</small><h3>${esc(x.title)}</h3><b>${esc(x.status)}</b><p>${esc([proc?.title,x.key,x.owner,x.body].filter(Boolean).join('\n'))}</p>
 ${k==='Documentos'?`<a href="/file/${x.id}">Baixar PDF ↓</a>`:''}
 ${k==='Processos'?button('Abrir processo →','open:'+x.id):''}
 ${state.staff&&canEdit.includes(k)?button('Editar','edit:'+x.id):''}
-${state.staff&&statuses[k]?button('Atualizar situação','status:'+x.id):''}
+${extras(x)}${state.staff&&statuses[k]?button('Atualizar situação','status:'+x.id):''}
 ${state.jud&&k==='Processos'&&x.status!=='Sigiloso'?button('Consultar DataJud','sync:'+x.id):''}</article>`}
 function notices(){
 const today=Date.now(),pending=rows('Prazos').filter(x=>x.status!=='Cumprido'&&Date.parse(x.date)<today+7*86400000)
@@ -53,18 +90,20 @@ const msg=rows('Mensagens').filter(x=>x.status==='Novo')
 return '<div>'+[pending.length?button(pending.length+' prazo(s) vencidos ou nos próximos 7 dias','tab:Prazos'):'',review.length?button(review.length+' movimentação(ões) para revisar','tab:Movimentos'):'',msg.length?button(msg.length+' mensagem(ns) nova(s)','tab:Mensagens'):''].join('')+'</div>'
 }
 function dashboard(){
-let tabs=['Visão geral',...(state.staff?['Contato','Clientes']:[]),'Processos','Movimentos','Agenda','Documentos','Mensagens',...(state.staff?['Prazos','Publicações','Interno','Artigos','Site','Auditoria']:[])]
+let tabs=['Visão geral',...(state.staff?['Contato','Clientes']:[]),'Processos','Movimentos','Agenda','Documentos','Mensagens','Contratos','Financeiro','Pagamentos',...(state.staff?['Prazos','Equipe','Envios','Integrações','Assinatura','Publicações','Interno','Artigos','Site','Auditoria']:[])]
 let metrics=state.staff?['Contato','Processos','Agenda','Prazos']:['Processos','Movimentos','Agenda','Mensagens']
 let overview=tab===tabs[0],current=state.rows.find(x=>x.id===parent)
 let list=parent?state.rows.filter(x=>x.parent===parent):overview?state.rows.filter(x=>!['Auditoria','Site','Clientes'].includes(x.kind)).slice(0,8):rows(tab)
 if(['Agenda','Prazos'].includes(tab))list.sort((a,b)=>a.date.localeCompare(b.date))
 if(parent||tab==='Movimentos')list.sort((a,b)=>(b.date||b.created).localeCompare(a.date||a.created))
-app.innerHTML=`<div class="shell"><aside>${brand()}${tabs.map(k=>button(k,'tab:'+k,k===tab?'active':'')).join('')}${button('Sair','logout')}</aside><section class="panel"><small>${esc(state.user)} · ${state.staff?'GESTÃO':'PORTAL'}</small><h2>${esc(current?.title||tab)}</h2>
-${overview?`<div class="grid">${metrics.map(k=>button(k+'　'+rows(k).length,'tab:'+k,'area')).join('')}</div>${notices()}<h3>Atividade recente</h3>`:''}
+app.innerHTML=`<div class="shell"><aside>${brand()}${tabs.map(k=>button(k,'tab:'+k,k===tab?'active':'')).join('')}${!state.staff?button('Avisos','Avisos')+button('Alterar senha','Senha'):''}${button('Sair','logout')}</aside><section class="panel"><small>${esc(state.user)} · ${state.staff?'GESTÃO':'PORTAL'}</small><h2>${esc(current?.title||tab)}</h2>
+${overview?`<div class="grid">${metrics.map(k=>button(k+'　'+rows(k).length,'tab:'+k,'area')).join('')}</div>${notices()}${schedule()}<h3>Atividade recente</h3>`:''}
+${tab==='Financeiro'?finance():''}
+${tab==='Integrações'?integrationPanel():''}
 ${tab==='Site'?'<p>DataJud · '+(state.jud?'Chave configurada':'Sem chave configurada')+' · '+(state.interval?'Intervalo configurado de '+state.interval+' min':'Consulta manual')+'</p>':''}
-${parent?button('← Processos','tab:Processos')+(state.staff?['Movimentos','Agenda','Prazos','Interno','Publicações']:[]).concat(['Documentos','Mensagens']).map(k=>button('+ '+k,k)).join(''):!overview&&tab!=='Auditoria'&&(state.staff||['Documentos','Mensagens'].includes(tab))?button(tab==='Site'?'Personalizar':'+ '+tab,tab,'gold'):''}
-${!overview?'<input id="search" aria-label="Pesquisar" placeholder="Pesquisar nesta lista">':''}
-<div class="cards">${list.map(card).join('')||'<p>Nenhum registro por enquanto.</p>'}</div></section></div>`
+${parent?button('← Processos','tab:Processos')+(state.staff?['Movimentos','Agenda','Prazos','Interno','Publicações','Financeiro','Contratos']:[]).concat(['Documentos','Mensagens']).map(k=>button('+ '+k,k)).join(''):!overview&&!['Auditoria','Envios','Pagamentos','Integrações'].includes(tab)&&!(tab==='Assinatura'&&rows(tab).length)&&(state.staff||['Documentos','Mensagens'].includes(tab))?button(tab==='Site'?'Personalizar':'+ '+tab,tab,'gold'):''}
+${!overview&&tab!=='Integrações'?'<input id="search" aria-label="Pesquisar" placeholder="Pesquisar nesta lista">':''}
+<div class="cards">${tab==='Integrações'?'':list.map(card).join('')||'<p>Nenhum registro por enquanto.</p>'}</div></section></div>`
 if($('#search'))$('#search').oninput=e=>document.querySelectorAll('article').forEach(a=>a.hidden=!a.textContent.toLowerCase().includes(e.target.value.toLowerCase()))
 }
 const F=fields
@@ -75,7 +114,14 @@ if(e.target.closest('.close'))return modal.close()
 let act=e.target.closest('[data-act]')?.dataset.act
 if(!act)return
 let [k,id]=act.split(':'),x=state.rows.find(y=>y.id===id)
-if(k==='login')return form('Acesso',F('email','E-mail ou usuário')+F('password','Senha','password')+(state.demo?'<details><summary>Acessos de demonstração</summary>admin / Aurora!Demo2027<br>cliente@demo.test / Cliente!Demo2027</details>':''),'Entrar')
+if(['Receber','Agendar','Importar','Resumo','Aceite','Reenviar'].includes(k))return operation(k,x)
+if(k==='Monitoramento')return form(k,'<label><input type="checkbox" name="djen" '+(rows('Monitoramento')[0]?.status==='Ativo'?'checked':'')+'> Consultar o DJEN para processos ativos</label><p>Intervalo em minutos · '+state.interval+'. Zero indica modo manual. Requer PostgreSQL. A consulta não substitui a conferência de intimações.</p>')
+if(k==='Avisos'){
+ const prefs=rows('Avisos')[0]
+ return form(k,F('phone','WhatsApp com DDI e DDD','tel',prefs?.body,true)+'<label><input type="checkbox" name="opt" '+(prefs?.status==='Autorizado'?'checked':'')+'> Autorizo o escritório a enviar avisos genéricos de atualização por WhatsApp quando o serviço estiver ativo.</label><p>Desmarque e salve para cancelar a autorização.</p>')
+}
+if(k==='Senha')return form(k,F('current','Senha atual','password')+F('password','Nova senha · 12 caracteres ou mais','password'))
+if(k==='login')return form('Acesso',F('email','E-mail ou usuário')+F('password','Senha','password')+(state.mfa?F('code','Código de e-mail · deixe vazio no primeiro envio','text','',true):'')+(state.demo?'<details><summary>Acessos de demonstração</summary>admin / Aurora!Demo2027<br>cliente@demo.test / Cliente!Demo2027</details>':''),'Entrar')
 if(k==='privacy')return show('Privacidade','<p>Usamos nome, telefone, e-mail e relato para responder e organizar o atendimento. Para solicitar acesso, correção ou exclusão, use o formulário indicando “Privacidade”. Envie documentos apenas no portal autenticado.</p>')
 if(k==='Contato')return contact()
 if(areas[k])return show(k,'<p>'+areas[k]+'</p>'+button('Solicitar atendimento','area:'+k,'gold'))
@@ -89,6 +135,11 @@ if(k==='Site')return form(k,F('title','Nome do escritório','text',site.title)+F
 if(k==='Clientes')return form(k,F('title','Nome')+F('email','E-mail','email')+F('password','Senha de acesso · mínimo 12 caracteres','password'))
 let owner=state.staff?F('owner','Cliente',rows('Clientes').map(y=>[y.key,y.title+' · '+y.key])):''
 let bind=parent?'<input type="hidden" name="parent" value="'+parent+'">':owner
+if(k==='Equipe')return form(k,F('title','Nome e registro profissional')+F('body','Perfil e atuação','area'))
+if(['Contratos','Financeiro','Assinatura'].includes(k)){
+const who=k==='Assinatura'?'':parent?bind+'<input type="hidden" name="owner" value="'+esc(state.rows.find(x=>x.id===parent).owner)+'">':owner
+return form(k,who+F('title',k==='Assinatura'?'Plano contratado':'Descrição')+(k==='Contratos'?'':F('reais','Valor (R$)')+F('date','Vencimento','date'))+F('body',k==='Contratos'?'Conteúdo do contrato':'Observações','area','',true))
+}
 if(k==='Processos')return form(k,owner+F('title','Assunto')+F('cnj','Número CNJ')+F('body','Tribunal · sigla, ex. TJSP')+F('status','Monitoramento',statuses.Processos,'Pausado')+'<details><summary>Ficha interna · restrita à equipe</summary>'+['Responsável','Auxiliares','Comarca','Vara','Instância','Classe','Área','Partes','Distribuição','Valor','Fase','Honorários','Notas'].map(n=>F(n,n,n==='Distribuição'?'date':'text','',true)).join('')+'</details>')
 if(k==='Documentos')return form(k,bind+F('file','PDF · até 5 MB','file'))
 form(k,(k==='Artigos'?'':bind)+F('title','Título')+(['Agenda','Prazos'].includes(k)?F('date','Data e hora','datetime-local'):'')+F('body',k==='Interno'?'Nota restrita à equipe':'Descrição','area'))
@@ -96,7 +147,12 @@ form(k,(k==='Artigos'?'':bind)+F('title','Título')+(['Agenda','Prazos'].include
 document.onsubmit=async e=>{
 e.preventDefault()
 const form=e.target,d=new FormData(form),k=d.get('kind'),submit=form.querySelector('button')
+if(d.has('reais')){
+ const value=d.get('reais').trim().replace(',','.')
+ if(!/^\d{1,10}(\.\d{1,2})?$/.test(value)){form.querySelector('[role=alert]').textContent='Informe um valor como 1500,00';return}
+ d.set('amount',String(Math.round(Number(value)*100)))
+}
 submit.disabled=true
-try{await post(k==='Acesso'?'login':'save',d);modal.close();await load();toast(k==='Contato'?'Solicitação recebida. Aguarde a confirmação da equipe.':k==='Acesso'?'Acesso realizado':'Registro salvo')}catch(err){form.querySelector('[role=alert]').textContent=err.message}finally{submit.disabled=false}
+try{await post(k==='Acesso'?'login':'save',d);modal.close();if(k==='Senha'){tab='Visão geral';parent=''}await load();toast(k==='Contato'?'Solicitação recebida. Aguarde a confirmação da equipe.':k==='Acesso'?'Acesso realizado':'Registro salvo')}catch(err){form.querySelector('[role=alert]').textContent=err.message}finally{submit.disabled=false}
 }
 load().catch(()=>app.textContent='Serviço indisponível. Recarregue a página.')
