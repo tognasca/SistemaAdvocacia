@@ -18,11 +18,15 @@ jobs:
         with:
           node-version: 24
       - run: dotnet build -c Release
+      - run: dotnet bin/Release/net10.0/Advocacia.dll --test-billing
+      - run: dotnet bin/Release/net10.0/Advocacia.dll --test-recovery
+      - run: dotnet bin/Release/net10.0/Advocacia.dll --test-judicial
       - run: npm install --no-save playwright@1.58.2
       - run: |
           dotnet bin/Release/net10.0/Advocacia.dll &
           curl --fail --retry 20 --retry-connrefused http://127.0.0.1:5274/health
           node test.cjs
+          node isolation.cjs
         env:
           ASPNETCORE_ENVIRONMENT: Development
           ASPNETCORE_URLS: http://127.0.0.1:5274

@@ -24,3 +24,19 @@ A validação usa dados sintéticos e não comprova adequação jurídica ou seg
 - Backup manual pg_dump e restauração pg_restore em outra base. A contagem da tabela Items coincidiu nas duas bases com 96 registros sintéticos. Não houve comparação byte a byte.
 - Build Release final sem avisos ou erros. As últimas alterações de inicialização e a sonda do contêiner foram compiladas após a suíte. Docker Compose config passou para os perfis backup e tunnel. Acesso ao daemon Docker negado.
 - Não homologados com serviços reais: DataJud, DJEN, Escavador, Codilo, OpenAI, envio por SMTP, segundo fator por e-mail, WhatsApp, túnel, backup agendado e implantação. Não foram feitos envios a clientes.
+
+## Rodada de gestão de trabalho e comparação de mercado
+
+| Área | Evidência local |
+|---|---|
+| PostgreSQL e migração | Base de testes anterior atualizada com campos de atividade, versão, prioridade, duração e baixa. Build Release sem erros e sem avisos. |
+| Processos | Movimentação convertida em prazo pendente de revisão e tarefa ligada ao processo. Tentativa duplicada rejeitada. |
+| Equipe | Foram testados acesso restrito, bloqueio com tarefa aberta, edição concorrente desatualizada, restrição de conclusão, lançamento de horas e revogação de sessão. |
+| Financeiro | Lançamento de despesas, baixa, rejeição de segunda baixa e ausência de acesso do cliente. |
+| Navegador | Chrome via Playwright a 390 e 1366 px. Cadastro e busca de tarefa, abertura dos módulos e download CSV de horas com verificação do conteúdo. |
+| Dois escritórios | Instâncias simultâneas na mesma base de teste. Verificados e-mails iguais em escritórios distintos, isolamento de registros, recusa de sessão do outro escritório, tentativa de alteração e download de documento. |
+| Mercado Pago | Respostas simuladas para checkout pendente, autorização e rejeição de valor divergente. Nenhuma contratação, cobrança ou conciliação bancária real. |
+| Recuperação de senha | Entrega simulada. Testados uso único do código, limite de tentativas e revogação. O envio por SMTP não foi homologado. |
+| Fontes judiciais | Respostas sintéticas de DataJud, DJEN, Escavador e formato normalizado de Codilo. Verificados paginação DJEN, CNJ divergente, conferência antes de publicar, duplicidade e sigilo. |
+
+O comparativo está em COMPARATIVO.md. Esta rodada não certifica segurança em produção, qualidade dos cadastros reais, cobertura dos tribunais ou conformidade jurídica. Docker Compose config passou. O daemon não permitiu iniciar contêineres. A execução com serviços externos ainda depende de homologação e de credenciais configuradas no servidor.

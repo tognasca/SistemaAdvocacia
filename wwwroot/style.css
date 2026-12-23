@@ -10,3 +10,21 @@ article{box-shadow:0 4px 18px #11272106}article small{letter-spacing:1px}article
 :focus-visible{outline:3px solid #bf8c42;outline-offset:3px}
 @media(min-width:851px){aside{position:sticky;top:0;max-height:100vh;overflow:auto}aside button{padding:11px 15px}.panel{padding-top:42px}}
 @media(max-width:850px){aside{position:sticky;top:0;z-index:2}.panel h2{font-size:36px}article{padding:18px}.schedule button{width:100%}}
+
+.controls{display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin:20px 0 30px}
+.controls label{min-width:0;flex:1 1 160px;margin:0}
+.controls button{flex:none;min-height:48px}
+.controls input,.controls select{height:48px}
+.lanes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.lanes section{padding:12px;background:#eae9e1;border-radius:12px;min-width:0;border-top:4px solid #a38b5d}
+.lanes section:nth-child(2){border-color:#597a93}
+.lanes section:nth-child(3){border-color:#bd7944}
+.lanes section:last-child{border-color:#458572}
+.lanes section>h3{font:600 15px system-ui;margin:6px 0 18px}
+.lanes section>p{font-size:14px;color:#595e56}
+.task{padding:15px;margin:12px 0;font-size:14px;overflow-wrap:anywhere}
+.task h3{font-size:22px}.task button{font-size:13px;padding:9px}.task time{font-weight:600}.late time,.late small{color:#972b15}
+.tablewrap{overflow:auto;background:white;border-radius:10px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:15px;border-bottom:1px solid #d6d7cf;min-width:110px}th{background:var(--ink);color:white}
+@media(max-width:1280px){.lanes{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.lanes{grid-template-columns:1fr}.controls label{flex-basis:100%}.controls button{width:100%;margin:0}.panel{min-width:0}}

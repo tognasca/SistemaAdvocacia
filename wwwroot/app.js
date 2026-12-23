@@ -53,6 +53,15 @@ function extras(x){
  let out=''
  if(x.amount)out+='<p class="amount">'+money(x.amount)+(k==='Financeiro'?'<br>Saldo '+money(balance(x))+(overdue(x)?' · Em atraso':''):'')+'</p>'
  if(!state.staff)return out+(k==='Contratos'&&x.status==='Compartilhado'?button('Confirmar leitura','Aceite:'+x.id):'')
+ if(k==='Assinatura'){
+ const link=rows('Recorrência')[0]
+ if(link){
+ out+='<p>Mercado Pago · '+esc(link.status)+'<br>A autorização da assinatura não confirma pagamentos.</p>'
+ if(link.body&&link.status==='Aguardando autorização')out+='<a target="_blank" rel="noopener noreferrer" href="'+esc(link.body)+'">Abrir checkout ↗</a>'
+ out+=button('Consultar assinatura','Conciliar:'+link.id)
+ }else if(state.integrations['Mercado Pago']&&x.status==='Ativa')out+=button('Preparar checkout mensal','Checkout:'+x.id)
+ else out+='<p>Plano interno. O checkout exige um plano ativo e o Mercado Pago configurado.</p>'
+ }
  if(k==='Financeiro'&&balance(x)>0)out+=button('Registrar pagamento','Receber:'+x.id)
  if(k==='Contato')out+=button('Confirmar reunião','Agendar:'+x.id)
  if(k==='Envios'&&x.status==='Falha')out+=button('Reenviar','Reenviar:'+x.id)
@@ -73,7 +82,7 @@ function schedule(){
  const dates=state.rows.filter(x=>['Prazos','Agenda'].includes(x.kind)&&!['Cumprido','Cancelado','Realizado'].includes(x.status)).sort((a,b)=>a.date.localeCompare(b.date)).slice(0,5)
  return dates.length?'<h3>Agenda e prazos em aberto</h3><div class="schedule">'+dates.map(x=>button(fmt(x.date)+' · '+x.title,'tab:'+x.kind)).join('')+'</div>':''
 }
-const statuses={Clientes:['Bloqueado','Ativo'],Contratos:['Compartilhado','Arquivado'],Equipe:['Publicado','Rascunho'],Assinatura:['Ativa','Suspensa','Cancelada'],Contato:['Em contato','Qualificado','Agendado','Contratado','Arquivado'],Movimentos:['Publicado','Em revisão'],Artigos:['Publicado','Rascunho'],Processos:['Ativo','Pausado','Sigiloso','Arquivado'],Agenda:['Confirmado','Cancelado','Realizado'],Prazos:['Em revisão','Validado','Cumprido'],Publicações:['Em análise','Tratada'],Mensagens:['Lida','Respondida']}
+const statuses={Colaboradores:['Ativo','Bloqueado'],Clientes:['Bloqueado','Ativo'],Contratos:['Compartilhado','Arquivado'],Equipe:['Publicado','Rascunho'],Assinatura:['Ativa','Suspensa','Cancelada'],Contato:['Em contato','Qualificado','Agendado','Contratado','Arquivado'],Movimentos:['Publicado','Em revisão'],Artigos:['Publicado','Rascunho'],Processos:['Ativo','Pausado','Sigiloso','Arquivado'],Agenda:['Confirmado','Cancelado','Realizado'],Prazos:['Em revisão','Validado','Cumprido'],Publicações:['Em análise','Tratada'],Mensagens:['Lida','Respondida']}
 const fmt=d=>d?new Date(d.length===10?d+'T12:00':d).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):''
 function card(x){
 let k=x.kind,proc=state.rows.find(y=>y.id===x.parent)
@@ -81,7 +90,7 @@ return `<article><small>${esc(k)} · ${esc(fmt(x.date||x.created))}</small><h3>$
 ${k==='Documentos'?`<a href="/file/${x.id}">Baixar PDF ↓</a>`:''}
 ${k==='Processos'?button('Abrir processo →','open:'+x.id):''}
 ${state.staff&&canEdit.includes(k)?button('Editar','edit:'+x.id):''}
-${extras(x)}${state.staff&&statuses[k]?button('Atualizar situação','status:'+x.id):''}
+${taskButtons(x)}${extras(x)}${state.staff&&statuses[k]&&!(k==='Assinatura'&&rows('Recorrência').length)?button('Atualizar situação','status:'+x.id):''}
 ${state.jud&&k==='Processos'&&x.status!=='Sigiloso'?button('Consultar DataJud','sync:'+x.id):''}</article>`}
 function notices(){
 const today=Date.now(),pending=rows('Prazos').filter(x=>x.status!=='Cumprido'&&Date.parse(x.date)<today+7*86400000)
@@ -90,20 +99,24 @@ const msg=rows('Mensagens').filter(x=>x.status==='Novo')
 return '<div>'+[pending.length?button(pending.length+' prazo(s) vencidos ou nos próximos 7 dias','tab:Prazos'):'',review.length?button(review.length+' movimentação(ões) para revisar','tab:Movimentos'):'',msg.length?button(msg.length+' mensagem(ns) nova(s)','tab:Mensagens'):''].join('')+'</div>'
 }
 function dashboard(){
-let tabs=['Visão geral',...(state.staff?['Contato','Clientes']:[]),'Processos','Movimentos','Agenda','Documentos','Mensagens','Contratos','Financeiro','Pagamentos',...(state.staff?['Prazos','Equipe','Envios','Integrações','Assinatura','Publicações','Interno','Artigos','Site','Auditoria']:[])]
+let tabs=state.worker?['Tarefas','Horas']:['Visão geral',...(state.staff?['Tarefas','Horas','Relatórios','Contato','Clientes','Colaboradores','Despesas']:[]),'Processos','Movimentos','Agenda','Documentos','Mensagens','Contratos','Financeiro','Pagamentos',...(state.staff?['Prazos','Equipe','Envios','Integrações','Assinatura','Publicações','Interno','Artigos','Site','Auditoria']:[])]
 let metrics=state.staff?['Contato','Processos','Agenda','Prazos']:['Processos','Movimentos','Agenda','Mensagens']
-let overview=tab===tabs[0],current=state.rows.find(x=>x.id===parent)
-let list=parent?state.rows.filter(x=>x.parent===parent):overview?state.rows.filter(x=>!['Auditoria','Site','Clientes'].includes(x.kind)).slice(0,8):rows(tab)
+if(!tabs.includes(tab)){tab=tabs[0];parent=''}
+let overview=tab==='Visão geral',current=state.rows.find(x=>x.id===parent)
+let list=parent?state.rows.filter(x=>x.parent===parent):overview?state.rows.filter(x=>!['Auditoria','Site','Clientes','Recorrência'].includes(x.kind)).slice(0,8):rows(tab)
 if(['Agenda','Prazos'].includes(tab))list.sort((a,b)=>a.date.localeCompare(b.date))
 if(parent||tab==='Movimentos')list.sort((a,b)=>(b.date||b.created).localeCompare(a.date||a.created))
-app.innerHTML=`<div class="shell"><aside>${brand()}${tabs.map(k=>button(k,'tab:'+k,k===tab?'active':'')).join('')}${!state.staff?button('Avisos','Avisos')+button('Alterar senha','Senha'):''}${button('Sair','logout')}</aside><section class="panel"><small>${esc(state.user)} · ${state.staff?'GESTÃO':'PORTAL'}</small><h2>${esc(current?.title||tab)}</h2>
-${overview?`<div class="grid">${metrics.map(k=>button(k+'　'+rows(k).length,'tab:'+k,'area')).join('')}</div>${notices()}${schedule()}<h3>Atividade recente</h3>`:''}
-${tab==='Financeiro'?finance():''}
+app.innerHTML=`<div class="shell"><aside>${brand()}${tabs.map(k=>button(k,'tab:'+k,k===tab?'active':'')).join('')}${!state.staff?(state.worker?'':button('Avisos','Avisos'))+button('Alterar senha','Senha'):''}${button('Sair','logout')}</aside><section class="panel"><small>${esc(state.user)} · ${state.staff?'GESTÃO':state.worker?'EQUIPE':'PORTAL'}</small><h2>${esc(current?.title||tab)}</h2>
+${overview?`<div class="grid">${metrics.map(k=>button(k+'　'+rows(k).length,'tab:'+k,'area')).join('')}</div>${state.staff?button("Tarefas atrasadas · "+rows("Tarefas").filter(delayed).length,"tab:Tarefas"):""}${notices()}${schedule()}<h3>Atividade recente</h3>`:''}
+${tab==='Financeiro'?finance()+(state.staff?cash():''):tab==='Despesas'?cash():''}
+${tab==='Tarefas'?board():tab==='Relatórios'?reports():''}
 ${tab==='Integrações'?integrationPanel():''}
 ${tab==='Site'?'<p>DataJud · '+(state.jud?'Chave configurada':'Sem chave configurada')+' · '+(state.interval?'Intervalo configurado de '+state.interval+' min':'Consulta manual')+'</p>':''}
-${parent?button('← Processos','tab:Processos')+(state.staff?['Movimentos','Agenda','Prazos','Interno','Publicações','Financeiro','Contratos']:[]).concat(['Documentos','Mensagens']).map(k=>button('+ '+k,k)).join(''):!overview&&!['Auditoria','Envios','Pagamentos','Integrações'].includes(tab)&&!(tab==='Assinatura'&&rows(tab).length)&&(state.staff||['Documentos','Mensagens'].includes(tab))?button(tab==='Site'?'Personalizar':'+ '+tab,tab,'gold'):''}
-${!overview&&tab!=='Integrações'?'<input id="search" aria-label="Pesquisar" placeholder="Pesquisar nesta lista">':''}
-<div class="cards">${tab==='Integrações'?'':list.map(card).join('')||'<p>Nenhum registro por enquanto.</p>'}</div></section></div>`
+${parent?button('← Processos','tab:Processos')+(state.staff?['Tarefas','Despesas','Movimentos','Agenda','Prazos','Interno','Publicações','Financeiro','Contratos']:[]).concat(['Documentos','Mensagens']).map(k=>button('+ '+k,k)).join(''):!overview&&!['Tarefas','Horas','Relatórios','Auditoria','Envios','Pagamentos','Integrações'].includes(tab)&&!(tab==='Assinatura'&&rows(tab).length)&&(state.staff||['Documentos','Mensagens'].includes(tab))?button(tab==='Site'?'Personalizar':'+ '+tab,tab,'gold'):''}
+${!overview&&!['Tarefas','Relatórios','Integrações'].includes(tab)?'<input id="search" aria-label="Pesquisar" placeholder="Pesquisar nesta lista">':''}
+<div class="cards">${['Tarefas','Relatórios','Integrações'].includes(tab)?'':list.map(card).join('')||'<p>Nenhum registro por enquanto.</p>'}</div></section></div>`
+if(tab==='Tarefas'){drawBoard();$('.controls').oninput=drawBoard}
+if(tab==='Relatórios'){drawReport();$('.controls').oninput=drawReport}
 if($('#search'))$('#search').oninput=e=>document.querySelectorAll('article').forEach(a=>a.hidden=!a.textContent.toLowerCase().includes(e.target.value.toLowerCase()))
 }
 const F=fields
@@ -114,6 +127,10 @@ if(e.target.closest('.close'))return modal.close()
 let act=e.target.closest('[data-act]')?.dataset.act
 if(!act)return
 let [k,id]=act.split(':'),x=state.rows.find(y=>y.id===id)
+if(k==='Checkout')return form(k,'<p>'+esc(x.title)+' · '+money(x.amount)+' por mês. O pagador confirma a contratação no Mercado Pago.</p>'+F('email','E-mail do pagador','email')+'<label><input type="checkbox" name="confirm" required> Autorizo criar a solicitação mensal pendente no Mercado Pago.</label>','Criar checkout')
+if(k==='Conciliar')return form(k,x.status==='A conferir'?F('providerId','ID da assinatura no Mercado Pago'):'<p>Consultar a situação atual no Mercado Pago?</p>','Consultar')
+if(k==='downloadReport')return downloadReport()
+if(['Colaboradores','Tarefas','Mover','Delegar','Horas','Gerar prazo','Despesas','Baixa'].includes(k))return workForm(k,x)
 if(['Receber','Agendar','Importar','Resumo','Aceite','Reenviar'].includes(k))return operation(k,x)
 if(k==='Monitoramento')return form(k,'<label><input type="checkbox" name="djen" '+(rows('Monitoramento')[0]?.status==='Ativo'?'checked':'')+'> Consultar o DJEN para processos ativos</label><p>Intervalo em minutos · '+state.interval+'. Zero indica modo manual. Requer PostgreSQL. A consulta não substitui a conferência de intimações.</p>')
 if(k==='Avisos'){
@@ -121,7 +138,8 @@ if(k==='Avisos'){
  return form(k,F('phone','WhatsApp com DDI e DDD','tel',prefs?.body,true)+'<label><input type="checkbox" name="opt" '+(prefs?.status==='Autorizado'?'checked':'')+'> Autorizo o escritório a enviar avisos genéricos de atualização por WhatsApp quando o serviço estiver ativo.</label><p>Desmarque e salve para cancelar a autorização.</p>')
 }
 if(k==='Senha')return form(k,F('current','Senha atual','password')+F('password','Nova senha · 12 caracteres ou mais','password'))
-if(k==='login')return form('Acesso',F('email','E-mail ou usuário')+F('password','Senha','password')+(state.mfa?F('code','Código de e-mail · deixe vazio no primeiro envio','text','',true):'')+(state.demo?'<details><summary>Acessos de demonstração</summary>admin / Aurora!Demo2027<br>cliente@demo.test / Cliente!Demo2027</details>':''),'Entrar')
+if(k==='recover')return form('Recuperar',F('email','E-mail cadastrado','email'),'Enviar código')
+if(k==='login')return form('Acesso',F('email','E-mail ou usuário')+F('password','Senha','password')+(state.mfa?F('code','Código de e-mail · deixe vazio no primeiro envio','text','',true):'')+(state.recovery?'<button type="button" data-act="recover">Esqueci minha senha</button>':'')+(state.demo?'<details><summary>Acessos de demonstração</summary>admin / Aurora!Demo2027<br>cliente@demo.test / Cliente!Demo2027</details>':''),'Entrar')
 if(k==='privacy')return show('Privacidade','<p>Usamos nome, telefone, e-mail e relato para responder e organizar o atendimento. Para solicitar acesso, correção ou exclusão, use o formulário indicando “Privacidade”. Envie documentos apenas no portal autenticado.</p>')
 if(k==='Contato')return contact()
 if(areas[k])return show(k,'<p>'+areas[k]+'</p>'+button('Solicitar atendimento','area:'+k,'gold'))
@@ -146,13 +164,21 @@ form(k,(k==='Artigos'?'':bind)+F('title','Título')+(['Agenda','Prazos'].include
 }
 document.onsubmit=async e=>{
 e.preventDefault()
-const form=e.target,d=new FormData(form),k=d.get('kind'),submit=form.querySelector('button')
+const form=e.target,d=new FormData(form),k=d.get('kind'),submit=form.querySelector('.gold')
 if(d.has('reais')){
  const value=d.get('reais').trim().replace(',','.')
  if(!/^\d{1,10}(\.\d{1,2})?$/.test(value)){form.querySelector('[role=alert]').textContent='Informe um valor como 1500,00';return}
  d.set('amount',String(Math.round(Number(value)*100)))
 }
 submit.disabled=true
-try{await post(k==='Acesso'?'login':'save',d);modal.close();if(k==='Senha'){tab='Visão geral';parent=''}await load();toast(k==='Contato'?'Solicitação recebida. Aguarde a confirmação da equipe.':k==='Acesso'?'Acesso realizado':'Registro salvo')}catch(err){form.querySelector('[role=alert]').textContent=err.message}finally{submit.disabled=false}
+try{
+if(k==='Recuperar'||k==='Redefinir'){
+ await post('recover',d)
+ if(k==='Recuperar')return form('Redefinir','<p>Se a conta estiver ativa, o código chegará por e-mail. Ele vale por dez minutos.</p>'+hiddenField('email',d.get('email'))+F('code','Código de oito dígitos')+F('password','Nova senha de 12 a 256 caracteres','password'),'Trocar senha')
+ modal.close();toast('Senha atualizada. Entre com a nova senha.');return
+}
+await post(k==='Acesso'?'login':'save',d);modal.close();if(k==='Senha'){tab='Visão geral';parent=''}
+if(k==='Tarefas'||k==='Gerar prazo'){tab=k==='Tarefas'?'Tarefas':'Prazos';parent=''}
+await load();toast(k==='Contato'?'Solicitação recebida. Aguarde a confirmação da equipe.':k==='Acesso'?'Acesso realizado':'Registro salvo')}catch(err){form.querySelector('[role=alert]').textContent=err.message}finally{submit.disabled=false}
 }
 load().catch(()=>app.textContent='Serviço indisponível. Recarregue a página.')

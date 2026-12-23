@@ -46,15 +46,35 @@ O perfil backup executa pg_dump ao iniciar e a cada 24 horas. A validação do c
 
 - Contato permite confirmar a reunião para um cliente de mesmo e-mail. Uma data solicitada não garante reserva. A agenda bloqueia horários iniciais iguais.
 - Cadastre profissionais em Equipe e publique os perfis autorizados. Em Clientes, Bloqueado encerra o acesso nas requisições seguintes. O cliente altera a senha pelo portal.
-- Financeiro registra cobranças em reais. Os pagamentos são lançamentos manuais em centavos. Recebimentos parciais atualizam o saldo e o painel destaca valores atrasados. Não há movimentação bancária. Assinatura registra o plano contratado e sua situação administrativa, sem débito recorrente automático.
+- Financeiro registra cobranças em reais. Os pagamentos são lançamentos manuais em centavos. Recebimentos parciais atualizam o saldo e o painel destaca valores atrasados. Não há movimentação bancária. Assinatura registra o plano contratado. O checkout opcional do Mercado Pago é descrito abaixo.
 - Contratos começam em rascunho. Ao compartilhar, o cliente pode registrar leitura. Não há assinatura digital.
 - Na aba Integrações, o indicador de configuração não testa a resposta da API. A agenda do monitor é definida por SYNC_MINUTES. A opção DJEN fica desligada até ser ativada. Consultas de processos sigilosos são bloqueadas. A sincronização não substitui conferência oficial. Consultas externas podem ter custo.
-- DataJud usa DATAJUD_KEY. A consulta DJEN lê a primeira página com até 100 registros. Escavador usa ESCAVADOR_KEY e a rota de movimentações por CNJ. Codilo requer CODILO_KEY e uma URL HTTPS contratada com marcador {cnj} e resposta normalizada em lista ou items, contendo id, texto, data e tipo. Confirme os contratos e a paginação antes de operar. As fontes comerciais são manuais.
+- DataJud usa DATAJUD_KEY. A consulta DJEN solicita até dez páginas de cem registros por consulta e registra o limite em Auditoria quando há indicação de mais resultados. Escavador usa ESCAVADOR_KEY e a rota de movimentações por CNJ. Codilo requer CODILO_KEY e uma URL HTTPS contratada com marcador {cnj} e resposta normalizada em lista ou items, contendo id, texto, data e tipo. Confirme os contratos e a paginação antes de operar. As fontes comerciais são manuais.
 - Para resumos, defina OPENAI_API_KEY, OPENAI_MODEL e AI_ENABLED=true apenas após autorização de tratamento. O envio é manual por registro, com confirmação. O resultado vai para Interno. Revise antes de comunicar. Não há definição automática de prazos.
 - E-mails requerem SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD e SMTP_FROM. Para o segundo fator, valide o envio e configure ADMIN_EMAIL antes de ativar EMAIL_MFA=true. Códigos expiram em cinco minutos. Use uma réplica por escritório, pois os desafios ficam na memória do processo.
 - WhatsApp requer WA_PHONE_ID, WA_TOKEN, WA_VERSION e WA_TEMPLATE aprovado em pt_BR sem parâmetros. O cliente autoriza ou cancela em Avisos. O trabalhador consulta o consentimento antes de enviar. A fila exige PostgreSQL e uma única réplica. A situação Enviado significa aceitação pelo provedor, sem confirmação de entrega. Verifique falhas em Envios e reenvie se necessário. Não inclua informações processuais no modelo.
 - Dados de acesso ficam no ambiente do servidor. Não cole segredos em tickets, arquivos versionados ou no navegador.
 
+## Rotina da equipe
+
+Colaboradores é a área de contas internas e Equipe contém os perfis públicos. Cada endereço de e-mail pode ter um único papel por escritório. A gestão enxerga todos os registros. O colaborador recebe somente as próprias tarefas, seus apontamentos e o conteúdo público. O cliente não recebe despesas, tarefas, horas ou prazos internos. Ao bloquear um membro, reatribua antes as pendências.
+
+Em Publicações ou Movimentos, escolha Criar prazo para registrar uma providência em revisão. Valide a data com o advogado e crie a tarefa vinculada. O quadro aceita filtros por período, responsável e texto. Os horários das tarefas seguem Brasília. Concluir uma tarefa não baixa o prazo judicial. Somente a gestão encerra e reabre tarefas. O registro de horas é manual e não gera cobrança automática.
+
+Em Despesas, registre o valor e o vencimento, com vínculo opcional a um processo. A baixa pode indicar pagamento ou cancelamento. O saldo considera pagamentos de clientes menos despesas pagas. Os relatórios de cada módulo podem ser filtrados e exportados em CSV. O filtro de despesas usa vencimento, não a data da baixa.
+
+Com SMTP_HOST e SMTP_FROM configurados, a tela de entrada oferece recuperação para clientes e colaboradores. O código é de uso único e expira em dez minutos. Após cinco erros, solicite outro código. A senha do administrador permanece no ambiente. Desafios de acesso e recuperação são locais ao processo. Use apenas uma réplica por escritório.
+
+## Assinatura mensal
+
+Configure MP_ACCESS_TOKEN e MP_BACK_URL (HTTPS) somente no ambiente do servidor. Teste primeiro com contas do ambiente de testes. Cadastre o plano e o valor mensal em reais, confirme a solicitação e encaminhe o pagador ao checkout. O título do plano e o e-mail do pagador são enviados ao Mercado Pago. Não use dados de processos no título. A data do plano local é administrativa. O calendário de cobranças é definido pelo provedor após a adesão.
+
+A situação administrativa local é distinta da autorização do provedor. Consulte manualmente em Assinatura. Uma autorização não é comprovante de recebimento. Se uma chamada falhar, confira primeiro o painel externo e concilie pelo ID da assinatura. O sistema bloqueia novas criações para aquele plano enquanto houver um vínculo. Suspensão, cancelamento e troca de plano devem ser tratados no provedor. A conciliação automática de parcelas não está disponível.
+
+## Testes adicionais
+
+Execute `dotnet bin/Release/net10.0/Advocacia.dll --test-judicial`, `dotnet bin/Release/net10.0/Advocacia.dll --test-billing` e `dotnet bin/Release/net10.0/Advocacia.dll --test-recovery` para simulações locais sem tráfego externo. Para testar isolamento, após test.cjs, execute `node isolation.cjs` na mesma sessão Development com a variável DB apontando para um banco descartável. O script inicia uma segunda instância na porta 5398 e grava dados sintéticos.
+
 ## Antes da comercialização
 
-Consulte VALIDACAO.md. A implementação mantém ASP.NET Core, EF Core e frontend em JavaScript. Não há migração para Next.js, controle granular de equipe, recuperação de conta autônoma, administração global de múltiplos planos, cobrança recorrente por gateway, webhooks comerciais, assinatura certificada ou antivírus de anexos. Não publique dados reais antes de revisão técnica e jurídica.
+Consulte VALIDACAO.md. A implementação mantém ASP.NET Core, EF Core e frontend em JavaScript. Não há migração para Next.js, permissões customizáveis por pasta, administração global de múltiplos planos, conciliação bancária automática, webhooks comerciais, assinatura certificada ou antivírus de anexos. Não publique dados reais antes de revisão técnica e jurídica.

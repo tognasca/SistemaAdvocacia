@@ -5,13 +5,17 @@ using System.Text.RegularExpressions;
 
 class Office(DbContextOptions<Office> options):DbContext(options){
  public static bool Local;
+ internal static Office ForChecks()=>new Office(new DbContextOptionsBuilder<Office>().UseNpgsql("Host=localhost").Options){memory=new()};
  List<Item>? memory;
  public IQueryable<Item> Rows=>Local?(memory??=File.Exists("data/demo.json")?System.Text.Json.JsonSerializer.Deserialize<List<Item>>(File.ReadAllText("data/demo.json"))!:new()).AsQueryable():Items;
  public void Add(Item x){if(Local){_=Rows;memory!.Add(x);}else Items.Add(x);}
  public void Remove(Item x){if(Local)memory!.Remove(x);else Items.Remove(x);}
  public void Seed(params Item[] items){foreach(var x in items)Add(x);}
  public async Task Commit(){
- if(!Local){await SaveChangesAsync();return;}
+ if(!Local){
+ foreach(var e in ChangeTracker.Entries<Item>().Where(e=>e.State==EntityState.Modified).ToArray())e.Entity.Version++;
+ await SaveChangesAsync();return;
+ }
  if(memory!.GroupBy(x=>(x.Site,x.Kind,x.Key)).Any(g=>g.Count()>1))throw new DbUpdateException();
  Directory.CreateDirectory("data");
  await File.WriteAllTextAsync("data/demo.tmp",System.Text.Json.JsonSerializer.Serialize(memory));
@@ -31,7 +35,27 @@ class Initial:Migration{
  """);
  protected override void Down(MigrationBuilder m)=>m.Sql("DROP TABLE \"Items\"");
 }
+[DbContext(typeof(Office)),Migration("20261223000200_Operations")]
+class Operations:Migration{
+ protected override void Up(MigrationBuilder m)=>m.Sql("""
+ ALTER TABLE "Items" ADD COLUMN "Settled" text NOT NULL DEFAULT '', ADD COLUMN "Source" uuid, ADD COLUMN "Priority" text NOT NULL DEFAULT '',
+ ADD COLUMN "Minutes" integer NOT NULL DEFAULT 0, ADD COLUMN "Version" integer NOT NULL DEFAULT 0;
+ CREATE INDEX tasks_by_date ON "Items" ("Site","Kind","Date");
+ CREATE UNIQUE INDEX account_email ON "Items" ("Site","Key") WHERE "Kind" IN ('Clientes','Colaboradores');
+ """);
+ protected override void Down(MigrationBuilder m)=>m.Sql("""
+ DROP INDEX account_email;
+ DROP INDEX tasks_by_date;
+ ALTER TABLE "Items" DROP COLUMN "Settled", DROP COLUMN "Source", DROP COLUMN "Priority", DROP COLUMN "Minutes", DROP COLUMN "Version";
+ """);
+}
 class Item{
+ public string Settled{get;set;}="";
+ public Guid? Source{get;set;}
+ public string Priority{get;set;}="";
+ public int Minutes{get;set;}
+ [System.ComponentModel.DataAnnotations.ConcurrencyCheck]
+ public int Version{get;set;}
  public Guid Id{get;set;}=Guid.NewGuid();
  public string Site{get;set;}="";
  public string Kind{get;set;}="";

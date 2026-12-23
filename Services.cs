@@ -93,15 +93,16 @@ class External(HttpClient client,IConfiguration cfg){
  "Codilo" when cfg["CODILO_URL"] is string s&&s.StartsWith("https://")&&s.Contains("{cnj}")=>s.Replace("{cnj}",cnj),
  _=>throw new InvalidOperationException()
  };
- using var req=new HttpRequestMessage(HttpMethod.Get,url);
+ var known=db.Rows.Where(x=>x.Site==proc.Site&&x.Parent==proc.Id).Select(x=>x.Key).ToHashSet();
+ int count=0;
+ for(int page=1;page<=10;page++){
+ using var req=new HttpRequestMessage(HttpMethod.Get,url.Replace("&pagina=1&","&pagina="+page+"&"));
  if(source!="DJEN")req.Headers.Authorization=new("Bearer",cfg[source.ToUpperInvariant()+"_KEY"]??throw new InvalidOperationException());
  req.Headers.Accept.ParseAdd("application/json");
  using var res=await client.SendAsync(req);res.EnsureSuccessStatusCode();
  using var doc=JsonDocument.Parse(await res.Content.ReadAsStreamAsync());
  var list=doc.RootElement;
  if(list.ValueKind!=JsonValueKind.Array)list=list.GetProperty("items");
- var known=db.Rows.Where(x=>x.Site==proc.Site&&x.Parent==proc.Id).Select(x=>x.Key).ToHashSet();
- int count=0;
  foreach(var row in list.EnumerateArray()){
  var number=Regex.Replace(Field(row,"numero_processo","numero_cnj","numeroprocessocommascara"),"[^0-9]","");
  if((source=="DJEN"||number!="")&&number!=cnj)continue;
@@ -114,6 +115,11 @@ class External(HttpClient client,IConfiguration cfg){
  if(!known.Add(key))continue;
  db.Add(new Item{Site=proc.Site,Kind=source=="DJEN"?"Publicações":"Movimentos",Key=key,Parent=proc.Id,Owner=proc.Owner,Title=source+" · "+title,Body=text,Date=date,Status="Em revisão",Secret=row.GetRawText()});
  count++;
+ }
+ if(source!="DJEN"||list.GetArrayLength()==0)break;
+ var total=doc.RootElement.ValueKind==JsonValueKind.Object?Field(doc.RootElement,"count","total"):"";
+ if(int.TryParse(total,out var n)?page*100>=n:list.GetArrayLength()<100)break;
+ if(page==10)db.Add(new Item{Site=proc.Site,Kind="Auditoria",Title="DJEN · limite de 10 páginas atingido",Body=proc.Id.ToString(),Status="Conferir na origem"});
  }
  return count;
  }

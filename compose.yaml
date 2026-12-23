@@ -22,6 +22,8 @@ services:
       DB: Host=postgres;Database=advocacia;Username=advocacia;Password=${PG_PASSWORD}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Configure ADMIN_PASSWORD}
       OFFICE: ${OFFICE:-aurora}
+      MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
+      MP_BACK_URL: ${MP_BACK_URL:-}
       DATAJUD_KEY: ${DATAJUD_KEY:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       EMAIL_MFA: ${EMAIL_MFA:-false}

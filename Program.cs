@@ -8,6 +8,9 @@ using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 
+if(args is ["--test-judicial"]){await JudicialChecks.Run();return;}
+if(args is ["--test-recovery"]){await Recovery.Verify();return;}
+if(args is ["--test-billing"]){await BillingChecks.Run();return;}
 if(args is ["--check"]){
  using var probe=new HttpClient{Timeout=TimeSpan.FromSeconds(8)};
  try{using var result=await probe.GetAsync("http://127.0.0.1:8080/health");Environment.ExitCode=result.IsSuccessStatusCode?0:1;}
@@ -35,8 +38,10 @@ b.Services.AddRateLimiter(o=>{o.RejectionStatusCode=429;o.AddPolicy("form",c=>Ra
 b.Services.AddHttpClient<Judicial>(c=>c.Timeout=TimeSpan.FromSeconds(20));
 b.Services.AddHostedService<MonitorJud>();
 b.Services.AddSingleton<Challenge>();
+b.Services.AddSingleton<Recovery>();
 b.Services.AddHttpClient("meta",h=>h.Timeout=TimeSpan.FromSeconds(20)).ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
 b.Services.AddHostedService<Delivery>();
+b.Services.AddHttpClient<Billing>(h=>h.Timeout=TimeSpan.FromSeconds(20)).ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
 b.Services.AddHttpClient<External>(h=>{h.Timeout=TimeSpan.FromSeconds(35);h.MaxResponseContentBufferSize=8000000;}).ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
 b.WebHost.ConfigureKestrel(k=>k.Limits.MaxRequestBodySize=6500000);
 var app=b.Build();
@@ -58,16 +63,17 @@ app.Use(async(c,next)=>{
  h["Content-Security-Policy"]="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
  h["X-Content-Type-Options"]="nosniff";h["Cache-Control"]="no-store";h["Referrer-Policy"]="no-referrer";
  if(c.Request.Method=="POST"&&c.Request.Headers["X-Portal"]!="1"){c.Response.StatusCode=403;return;}
- await next();
+ try{await next();}catch(DbUpdateConcurrencyException)when(!c.Response.HasStarted){c.Response.StatusCode=409;await c.Response.WriteAsJsonAsync("Registro alterado. Recarregue.");}
 });
 var gate=new SemaphoreSlim(1);
 if(Office.Local)app.Use(async(c,next)=>{await gate.WaitAsync();try{await next();}finally{gate.Release();}});
 app.UseDefaultFiles();app.UseStaticFiles();app.UseAuthentication();app.UseRateLimiter();
 app.Use(async(c,next)=>{
- if(c.User.IsInRole("cliente")){
+ if(c.User.IsInRole("cliente")||c.User.IsInRole("operador")){
+ var roleKind=c.User.IsInRole("operador")?"Colaboradores":"Clientes";
  var db=c.RequestServices.GetRequiredService<Office>();
  var key=c.User.Identity!.Name;var stamp=c.User.FindFirst("stamp")?.Value??"";
- if(!db.Rows.Any(x=>x.Site==site&&x.Kind=="Clientes"&&x.Key==key&&x.Status!="Bloqueado"&&x.Date==stamp)){
+ if(!db.Rows.Any(x=>x.Site==site&&x.Kind==roleKind&&x.Key==key&&x.Status!="Bloqueado"&&x.Date==stamp)){
  await c.SignOutAsync("portal");c.User=new ClaimsPrincipal();
  }}
  await next();
@@ -77,31 +83,34 @@ bool Staff(HttpContext c)=>c.User.IsInRole("admin")&&c.User.HasClaim("site",site
 string? Who(HttpContext c)=>c.User.HasClaim("site",site)?c.User.Identity?.Name:null;
 void Audit(Office d,string actor,string action)=>d.Add(new Item{Site=site,Kind="Auditoria",Title=action,Body=actor});
 app.MapGet("/health",(Office d)=>Office.Local||d.Database.CanConnect()?Results.Ok():Results.StatusCode(503));
+app.MapPost("/recover",(HttpContext c,Office db,Recovery recovery)=>Recovery.Handle(c,db,recovery,cfg,hash)).RequireRateLimiting("form");
 app.MapPost("/login",async Task<IResult>(HttpContext c,Office d,Challenge challenge)=>{
  var f=await c.Request.ReadFormAsync();var name=f["email"].ToString().Trim().ToLowerInvariant();
- var pass=name=="admin"?adminHash:Rows(d).Where(x=>x.Kind=="Clientes"&&x.Key==name&&x.Status!="Bloqueado").Select(x=>x.Secret).FirstOrDefault();
+ var credential=name=="admin"?null:Rows(d).SingleOrDefault(x=>(x.Kind=="Clientes"||x.Kind=="Colaboradores")&&x.Key==name&&x.Status!="Bloqueado");
+ var pass=name=="admin"?adminHash:credential?.Secret;
  if(hash.VerifyHashedPassword(name,pass??adminHash,f["password"].ToString())==PasswordVerificationResult.Failed||pass==null)return Results.Unauthorized();
  if(cfg.GetValue<bool>("EMAIL_MFA")){
  try{if(!await challenge.Check(name=="admin"?cfg["ADMIN_EMAIL"]!:name,f["code"].ToString()))return Results.BadRequest("Confira o código enviado por e-mail. Validade de cinco minutos.");}
  catch{return Results.BadRequest("Falha no envio do código. Verifique o SMTP.");}}
- var stamp=name=="admin"?"":Rows(d).Where(x=>x.Kind=="Clientes"&&x.Key==name).Select(x=>x.Date).Single();
+ var stamp=credential?.Date??"";
  Audit(d,name,"Entrada");await d.Commit();
- await c.SignInAsync("portal",new ClaimsPrincipal(new ClaimsIdentity([new(ClaimTypes.Name,name),new(ClaimTypes.Role,name=="admin"?"admin":"cliente"),new("site",site),new("stamp",stamp)],"portal")));
+ await c.SignInAsync("portal",new ClaimsPrincipal(new ClaimsIdentity([new(ClaimTypes.Name,name),new(ClaimTypes.Role,name=="admin"?"admin":credential?.Kind=="Colaboradores"?"operador":"cliente"),new("site",site),new("stamp",stamp)],"portal")));
  return Results.Ok();
 }).RequireRateLimiting("form");
 app.MapPost("/logout",(HttpContext c)=>c.SignOutAsync("portal"));
 app.MapGet("/state",(HttpContext c,Office d)=>{
  var user=Who(c);var staff=Staff(c);
- var rows=Rows(d).Where(x=>staff||x.Kind=="Site"||(x.Kind=="Artigos"||x.Kind=="Equipe")&&x.Status=="Publicado"||
- user!=null&&x.Owner==user&&(x.Kind=="Avisos"||x.Kind=="Contratos"&&(x.Status=="Compartilhado"||x.Status=="Leitura confirmada")||x.Kind=="Financeiro"||x.Kind=="Pagamentos"||x.Kind=="Processos"||x.Kind=="Documentos"||x.Kind=="Agenda"||x.Kind=="Mensagens"||x.Kind=="Movimentos"&&x.Status=="Publicado"))
- .OrderByDescending(x=>x.Created).Select(x=>new{x.Id,x.Kind,x.Title,x.Body,x.Status,x.Date,x.Owner,x.Parent,x.Created,amount=x.Kind=="Financeiro"||x.Kind=="Pagamentos"||x.Kind=="Assinatura"?x.Secret:"",key=x.Kind=="Processos"||x.Kind=="Clientes"?x.Key:""}).ToList();
- return new{user,staff,rows,demo,mfa=cfg.GetValue<bool>("EMAIL_MFA"),office=staff?site:null,integrations=staff?new Dictionary<string,bool>{
- ["WhatsApp"]=Delivery.Meta(cfg),["DataJud"]=!string.IsNullOrWhiteSpace(cfg["DATAJUD_KEY"]),["DJEN"]=true,["Escavador"]=!string.IsNullOrEmpty(cfg["ESCAVADOR_KEY"]),["Codilo"]=!string.IsNullOrEmpty(cfg["CODILO_KEY"])&&!string.IsNullOrEmpty(cfg["CODILO_URL"]),
+ var worker=c.User.IsInRole("operador")&&user!=null;
+ var rows=Rows(d).Where(x=>staff||worker&&x.Owner==user&&(x.Kind=="Tarefas"||x.Kind=="Horas")||x.Kind=="Site"||(x.Kind=="Artigos"||x.Kind=="Equipe")&&x.Status=="Publicado"||
+ !worker&&user!=null&&x.Owner==user&&(x.Kind=="Avisos"||x.Kind=="Contratos"&&(x.Status=="Compartilhado"||x.Status=="Leitura confirmada")||x.Kind=="Financeiro"||x.Kind=="Pagamentos"||x.Kind=="Processos"||x.Kind=="Documentos"||x.Kind=="Agenda"||x.Kind=="Mensagens"||x.Kind=="Movimentos"&&x.Status=="Publicado"))
+ .OrderByDescending(x=>x.Created).Select(x=>new{x.Id,x.Kind,x.Title,x.Body,x.Status,x.Date,x.Owner,x.Parent,x.Created,x.Priority,x.Version,x.Minutes,x.Source,x.Settled,amount=x.Kind=="Despesas"||x.Kind=="Financeiro"||x.Kind=="Pagamentos"||x.Kind=="Assinatura"?x.Secret:"",key=x.Kind=="Processos"||x.Kind=="Clientes"||x.Kind=="Colaboradores"?x.Key:""}).ToList();
+ return new{user,staff,worker,rows,demo,recovery=Recovery.Enabled(cfg),mfa=cfg.GetValue<bool>("EMAIL_MFA"),office=staff?site:null,integrations=staff?new Dictionary<string,bool>{
+ ["Mercado Pago"]=Billing.Ready(cfg),["WhatsApp"]=Delivery.Meta(cfg),["DataJud"]=!string.IsNullOrWhiteSpace(cfg["DATAJUD_KEY"]),["DJEN"]=true,["Escavador"]=!string.IsNullOrEmpty(cfg["ESCAVADOR_KEY"]),["Codilo"]=!string.IsNullOrEmpty(cfg["CODILO_KEY"])&&!string.IsNullOrEmpty(cfg["CODILO_URL"]),
  ["OpenAI"]=cfg.GetValue<bool>("AI_ENABLED")&&!string.IsNullOrEmpty(cfg["OPENAI_API_KEY"]),["SMTP"]=!string.IsNullOrEmpty(cfg["SMTP_HOST"]),["PostgreSQL"]=!Office.Local}:null,jud=staff&&!string.IsNullOrWhiteSpace(cfg["DATAJUD_KEY"]),interval=MonitorJud.Interval(cfg)};
 });
 app.MapGet("/file/{id:guid}",async Task<IResult>(Guid id,HttpContext c,Office d)=>{
  var user=Who(c);var staff=Staff(c);
- if(user==null)return Results.Unauthorized();
+ if(user==null||c.User.IsInRole("operador"))return Results.Unauthorized();
  var doc=Rows(d).SingleOrDefault(x=>x.Id==id&&x.Kind=="Documentos"&&(staff||x.Owner==user));
  if(doc?.Bytes==null)return Results.NotFound();
  Audit(d,user,"Download "+id);await d.Commit();
@@ -112,6 +121,17 @@ app.MapPost("/save",async Task<IResult>(HttpContext c,Office d,Judicial jud,Exte
  var f=await c.Request.ReadFormAsync();
  string V(string k)=>f[k].ToString().Trim();
  var kind=V("kind");var user=Who(c);var staff=Staff(c);
+ var worker=c.User.IsInRole("operador")&&user!=null;
+ if(kind is "Checkout" or "Conciliar"){
+ if(!staff)return Results.Unauthorized();
+ return await c.RequestServices.GetRequiredService<Billing>().Handle(d,site,f);
+ }
+ if(WorkBoard.Kinds.Contains(kind)){
+ if(!worker&&!staff)return Results.Unauthorized();
+ if(f.Any(pair=>pair.Value.ToString().Length>6000))return Results.BadRequest("Texto longo demais.");
+ return await WorkBoard.Save(d,site,user!,staff,f);
+ }
+ if(worker&&kind!="Senha")return Results.Unauthorized();
  if(!staff&&kind!="Contato"&&!(user!=null&&kind is "Mensagens" or "Documentos" or "Senha" or "Aceite" or "Avisos"))return Results.Unauthorized();
  if(f.Any(k=>k.Value.ToString().Length>6000))return Results.BadRequest("Texto longo demais.");
  var row=new Item{Site=site,Kind=kind,Title=V("title"),Body=V("body"),Owner=staff?V("owner"):user??"",Date=V("date"),Status="Novo"};
@@ -131,7 +151,7 @@ app.MapPost("/save",async Task<IResult>(HttpContext c,Office d,Judicial jud,Exte
  Audit(d,user,"WhatsApp "+pref.Status);await d.Commit();return Results.Ok();
  }
  if(kind=="Senha"&&user!=null&&user!="admin"){
- var account=Rows(d).Single(x=>x.Kind=="Clientes"&&x.Key==user);
+ var account=Rows(d).Single(x=>x.Kind==(worker?"Colaboradores":"Clientes")&&x.Key==user);
  if(V("password").Length<12||hash.VerifyHashedPassword(user,account.Secret,V("current"))==PasswordVerificationResult.Failed)return Results.BadRequest("Confira sua senha atual e use 12 ou mais caracteres.");
  account.Secret=hash.HashPassword(user,V("password"));account.Date=Guid.NewGuid().ToString();
  Audit(d,user,"Senha alterada");await d.Commit();await c.SignOutAsync("portal");return Results.Ok();
@@ -215,8 +235,10 @@ app.MapPost("/save",async Task<IResult>(HttpContext c,Office d,Judicial jud,Exte
  if(old.Kind!="Processos")return Results.BadRequest();
  try{await jud.Pull(old,d);}catch{return Results.BadRequest("Consulta indisponível. Confira tribunal, chave, rede e cobertura.");}
  }else{
- if(old.Kind is "Auditoria" or "Site" or "Financeiro" or "Pagamentos" or "Envios"||V("status").Length is 0 or >50)return Results.BadRequest();
- if(old.Kind=="Clientes"){
+ if(old.Kind=="Assinatura"&&Rows(d).Any(x=>x.Kind=="Recorrência"&&x.Site==site))return Results.BadRequest("Gerencie a recorrência no Mercado Pago e consulte o status.");
+ if(old.Kind is "Recorrência" or "Tarefas" or "Horas" or "Despesas" or "Auditoria" or "Site" or "Financeiro" or "Pagamentos" or "Envios"||V("status").Length is 0 or >50)return Results.BadRequest();
+ if(old.Kind is "Clientes" or "Colaboradores"){
+ if(old.Kind=="Colaboradores"&&V("status")=="Bloqueado"&&Rows(d).Any(x=>x.Kind=="Tarefas"&&x.Owner==old.Key&&x.Status!="Concluída"))return Results.BadRequest("Reatribua as tarefas em aberto antes de bloquear.");
  if(V("status") is not ("Bloqueado" or "Ativo"))return Results.BadRequest();
  old.Date=Guid.NewGuid().ToString();
  }
@@ -236,6 +258,7 @@ app.MapPost("/save",async Task<IResult>(HttpContext c,Office d,Judicial jud,Exte
  }
  else if(kind=="Clientes"){
  row.Key=V("email").ToLowerInvariant();
+ if(Rows(d).Any(x=>x.Kind=="Colaboradores"&&x.Key==row.Key))return Results.Conflict("E-mail em uso.");
  if(!System.Net.Mail.MailAddress.TryCreate(row.Key,out _)||V("password").Length<12)return Results.BadRequest("Confira e-mail e senha de 12 caracteres.");
  row.Secret=hash.HashPassword(row.Key,V("password"));
  }
@@ -271,7 +294,7 @@ app.MapPost("/save",async Task<IResult>(HttpContext c,Office d,Judicial jud,Exte
  }
  if(kind is "Prazos" or "Agenda"&&!DateTime.TryParse(row.Date,out _))return Results.BadRequest("Informe a data.");
  if(kind=="Agenda")row.Key=row.Date;
- if(kind=="Movimentos")row.Status="Em revisão";
+ if(kind is "Movimentos" or "Prazos")row.Status="Em revisão";
  }else return Results.BadRequest();
  if(row.Title.Length is 0 or >200)return Results.BadRequest("Confira o título.");
  if(staff&&kind is "Agenda" or "Mensagens" or "Documentos")Delivery.Queue(d,row,cfg);
