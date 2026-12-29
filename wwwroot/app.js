@@ -26,7 +26,9 @@ state=await (await fetch('/state')).json()
 site=rows('Site')[0]||{title:'Aurora',body:'Atendimento jurídico para pessoas, famílias e empresas. Conheça as áreas do escritório e converse com a nossa equipe.',status:'Emerald Premium'}
 document.body.className=site.status.split(' ')[0]
 document.title=site.title+' | Advocacia'
+if(state.central)return central()
 state.user?dashboard():home()
+if(state.suspended)toast('Acesso suspenso. Contate a gestão do escritório.')
 }
 const brand=()=>`<a href="#" class="brand"><span>⚖</span><div>${esc(site.title)}<small>ADVOCACIA</small></div></a>`
 function home(){
@@ -53,6 +55,8 @@ function extras(x){
  let out=''
  if(x.amount)out+='<p class="amount">'+money(x.amount)+(k==='Financeiro'?'<br>Saldo '+money(balance(x))+(overdue(x)?' · Em atraso':''):'')+'</p>'
  if(!state.staff)return out+(k==='Contratos'&&x.status==='Compartilhado'?button('Confirmar leitura','Aceite:'+x.id):'')
+ if(k==='Permissões'&&x.status==='Ativa')out+=Date.parse(x.date)>Date.now()?button('Revogar acesso','Revogar:'+x.id):'<p>Expirada</p>'
+ if(k==='Processos'&&x.status!=='Sigiloso')out+=button('Liberar documentos','Permissões:'+x.id)
  if(k==='Assinatura'){
  const link=rows('Recorrência')[0]
  if(link){
@@ -82,7 +86,7 @@ function schedule(){
  const dates=state.rows.filter(x=>['Prazos','Agenda'].includes(x.kind)&&!['Cumprido','Cancelado','Realizado'].includes(x.status)).sort((a,b)=>a.date.localeCompare(b.date)).slice(0,5)
  return dates.length?'<h3>Agenda e prazos em aberto</h3><div class="schedule">'+dates.map(x=>button(fmt(x.date)+' · '+x.title,'tab:'+x.kind)).join('')+'</div>':''
 }
-const statuses={Colaboradores:['Ativo','Bloqueado'],Clientes:['Bloqueado','Ativo'],Contratos:['Compartilhado','Arquivado'],Equipe:['Publicado','Rascunho'],Assinatura:['Ativa','Suspensa','Cancelada'],Contato:['Em contato','Qualificado','Agendado','Contratado','Arquivado'],Movimentos:['Publicado','Em revisão'],Artigos:['Publicado','Rascunho'],Processos:['Ativo','Pausado','Sigiloso','Arquivado'],Agenda:['Confirmado','Cancelado','Realizado'],Prazos:['Em revisão','Validado','Cumprido'],Publicações:['Em análise','Tratada'],Mensagens:['Lida','Respondida']}
+const statuses={Privacidade:["Em análise","Respondida","Concluída"],Colaboradores:['Ativo','Bloqueado'],Clientes:['Bloqueado','Ativo'],Contratos:['Compartilhado','Arquivado'],Equipe:['Publicado','Rascunho'],Assinatura:['Ativa','Suspensa','Cancelada'],Contato:['Em contato','Qualificado','Agendado','Contratado','Arquivado'],Movimentos:['Publicado','Em revisão'],Artigos:['Publicado','Rascunho'],Processos:['Ativo','Pausado','Sigiloso','Arquivado'],Agenda:['Confirmado','Cancelado','Realizado'],Prazos:['Em revisão','Validado','Cumprido'],Publicações:['Em análise','Tratada'],Mensagens:['Lida','Respondida']}
 const fmt=d=>d?new Date(d.length===10?d+'T12:00':d).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):''
 function card(x){
 let k=x.kind,proc=state.rows.find(y=>y.id===x.parent)
@@ -90,7 +94,7 @@ return `<article><small>${esc(k)} · ${esc(fmt(x.date||x.created))}</small><h3>$
 ${k==='Documentos'?`<a href="/file/${x.id}">Baixar PDF ↓</a>`:''}
 ${k==='Processos'?button('Abrir processo →','open:'+x.id):''}
 ${state.staff&&canEdit.includes(k)?button('Editar','edit:'+x.id):''}
-${taskButtons(x)}${extras(x)}${state.staff&&statuses[k]&&!(k==='Assinatura'&&rows('Recorrência').length)?button('Atualizar situação','status:'+x.id):''}
+${signing(x)}${taskButtons(x)}${extras(x)}${state.staff&&statuses[k]&&x.status!=='Assinado'&&!(k==='Assinatura'&&rows('Recorrência').length)?button('Atualizar situação','status:'+x.id):''}
 ${state.jud&&k==='Processos'&&x.status!=='Sigiloso'?button('Consultar DataJud','sync:'+x.id):''}</article>`}
 function notices(){
 const today=Date.now(),pending=rows('Prazos').filter(x=>x.status!=='Cumprido'&&Date.parse(x.date)<today+7*86400000)
@@ -99,7 +103,7 @@ const msg=rows('Mensagens').filter(x=>x.status==='Novo')
 return '<div>'+[pending.length?button(pending.length+' prazo(s) vencidos ou nos próximos 7 dias','tab:Prazos'):'',review.length?button(review.length+' movimentação(ões) para revisar','tab:Movimentos'):'',msg.length?button(msg.length+' mensagem(ns) nova(s)','tab:Mensagens'):''].join('')+'</div>'
 }
 function dashboard(){
-let tabs=state.worker?['Tarefas','Horas']:['Visão geral',...(state.staff?['Tarefas','Horas','Relatórios','Contato','Clientes','Colaboradores','Despesas']:[]),'Processos','Movimentos','Agenda','Documentos','Mensagens','Contratos','Financeiro','Pagamentos',...(state.staff?['Prazos','Equipe','Envios','Integrações','Assinatura','Publicações','Interno','Artigos','Site','Auditoria']:[])]
+let tabs=state.worker?['Tarefas','Horas','Documentos']:['Visão geral',...(state.staff?['Tarefas','Horas','Relatórios','Contato','Clientes','Colaboradores','Despesas']:[]),'Processos','Movimentos','Agenda','Documentos','Mensagens','Contratos','Financeiro','Pagamentos','Privacidade',...(state.staff?['Permissões','Prazos','Equipe','Envios','Integrações','Assinatura','Parcelas','Publicações','Interno','Artigos','Site','Auditoria']:[])]
 let metrics=state.staff?['Contato','Processos','Agenda','Prazos']:['Processos','Movimentos','Agenda','Mensagens']
 if(!tabs.includes(tab)){tab=tabs[0];parent=''}
 let overview=tab==='Visão geral',current=state.rows.find(x=>x.id===parent)
@@ -108,11 +112,12 @@ if(['Agenda','Prazos'].includes(tab))list.sort((a,b)=>a.date.localeCompare(b.dat
 if(parent||tab==='Movimentos')list.sort((a,b)=>(b.date||b.created).localeCompare(a.date||a.created))
 app.innerHTML=`<div class="shell"><aside>${brand()}${tabs.map(k=>button(k,'tab:'+k,k===tab?'active':'')).join('')}${!state.staff?(state.worker?'':button('Avisos','Avisos'))+button('Alterar senha','Senha'):''}${button('Sair','logout')}</aside><section class="panel"><small>${esc(state.user)} · ${state.staff?'GESTÃO':state.worker?'EQUIPE':'PORTAL'}</small><h2>${esc(current?.title||tab)}</h2>
 ${overview?`<div class="grid">${metrics.map(k=>button(k+'　'+rows(k).length,'tab:'+k,'area')).join('')}</div>${state.staff?button("Tarefas atrasadas · "+rows("Tarefas").filter(delayed).length,"tab:Tarefas"):""}${notices()}${schedule()}<h3>Atividade recente</h3>`:''}
+${tab==='Privacidade'&&!state.staff?button('Exportar dados visíveis','Exportar'):''}
 ${tab==='Financeiro'?finance()+(state.staff?cash():''):tab==='Despesas'?cash():''}
 ${tab==='Tarefas'?board():tab==='Relatórios'?reports():''}
 ${tab==='Integrações'?integrationPanel():''}
 ${tab==='Site'?'<p>DataJud · '+(state.jud?'Chave configurada':'Sem chave configurada')+' · '+(state.interval?'Intervalo configurado de '+state.interval+' min':'Consulta manual')+'</p>':''}
-${parent?button('← Processos','tab:Processos')+(state.staff?['Tarefas','Despesas','Movimentos','Agenda','Prazos','Interno','Publicações','Financeiro','Contratos']:[]).concat(['Documentos','Mensagens']).map(k=>button('+ '+k,k)).join(''):!overview&&!['Tarefas','Horas','Relatórios','Auditoria','Envios','Pagamentos','Integrações'].includes(tab)&&!(tab==='Assinatura'&&rows(tab).length)&&(state.staff||['Documentos','Mensagens'].includes(tab))?button(tab==='Site'?'Personalizar':'+ '+tab,tab,'gold'):''}
+${parent?button('← Processos','tab:Processos')+(state.staff?['Tarefas','Despesas','Movimentos','Agenda','Prazos','Interno','Publicações','Financeiro','Contratos']:[]).concat(['Documentos','Mensagens']).map(k=>button('+ '+k,k)).join(''):!overview&&!state.worker&&!(tab==='Privacidade'&&state.staff)&&!['Permissões','Parcelas','Tarefas','Horas','Relatórios','Auditoria','Envios','Pagamentos','Integrações'].includes(tab)&&!(tab==='Assinatura'&&rows(tab).length)&&(state.staff||['Documentos','Mensagens'].includes(tab))?button(tab==='Site'?'Personalizar':'+ '+tab,tab,'gold'):''}
 ${!overview&&!['Tarefas','Relatórios','Integrações'].includes(tab)?'<input id="search" aria-label="Pesquisar" placeholder="Pesquisar nesta lista">':''}
 <div class="cards">${['Tarefas','Relatórios','Integrações'].includes(tab)?'':list.map(card).join('')||'<p>Nenhum registro por enquanto.</p>'}</div></section></div>`
 if(tab==='Tarefas'){drawBoard();$('.controls').oninput=drawBoard}
@@ -127,6 +132,21 @@ if(e.target.closest('.close'))return modal.close()
 let act=e.target.closest('[data-act]')?.dataset.act
 if(!act)return
 let [k,id]=act.split(':'),x=state.rows.find(y=>y.id===id)
+if(k==='Exportar'){
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([JSON.stringify({email:state.user,registros:state.rows.filter(x=>x.owner===state.user)},null,2)],{type:'application/json'}))
+ link.download='meus-registros.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),10000);return
+}
+if(k==='Privacidade')return form(k,F('title','Solicitação',['Acesso','Correção','Exclusão','Revogação'])+F('body','Detalhes do pedido','area')+'<p>O escritório analisará o pedido. Nenhum registro é apagado automaticamente.</p>')
+if(k==='Revogar')return form(k,hiddenField('id',id)+'<p>Revogar o acesso de '+esc(x.owner)+' aos documentos deste processo?</p>','Revogar')
+if(k==='Permissões'){
+ const choices=operators().slice(1)
+ if(!choices.length)return toast('Cadastre um colaborador ativo primeiro.')
+ return form(k,hiddenField('id',id)+'<p>Autoriza a leitura de todos os PDFs atuais e futuros deste processo durante o período informado.</p>'+F('owner','Colaborador',choices)+F('days','Dias de acesso · máximo 30','number','1')+F('body','Justificativa','area'))
+}
+if(k==='Plano'||k==='Licença')return planForm(k,id)
+if(k==='Certificado')return form(k,hiddenField('id',id)+F('fingerprint','SHA-256 do certificado do cliente')+'<p>Confira a identidade e o certificado por canal independente antes de vincular. Nunca envie a chave privada.</p>')
+if(k==='Assinar')return form(k,hiddenField('id',id)+'<p>Assine o arquivo original sem alterações no seu assinador e selecione somente o arquivo de assinatura destacada.</p>'+F('signature','Assinatura CMS .p7s','file'))
 if(k==='Checkout')return form(k,'<p>'+esc(x.title)+' · '+money(x.amount)+' por mês. O pagador confirma a contratação no Mercado Pago.</p>'+F('email','E-mail do pagador','email')+'<label><input type="checkbox" name="confirm" required> Autorizo criar a solicitação mensal pendente no Mercado Pago.</label>','Criar checkout')
 if(k==='Conciliar')return form(k,x.status==='A conferir'?F('providerId','ID da assinatura no Mercado Pago'):'<p>Consultar a situação atual no Mercado Pago?</p>','Consultar')
 if(k==='downloadReport')return downloadReport()
@@ -177,8 +197,29 @@ if(k==='Recuperar'||k==='Redefinir'){
  if(k==='Recuperar')return form('Redefinir','<p>Se a conta estiver ativa, o código chegará por e-mail. Ele vale por dez minutos.</p>'+hiddenField('email',d.get('email'))+F('code','Código de oito dígitos')+F('password','Nova senha de 12 a 256 caracteres','password'),'Trocar senha')
  modal.close();toast('Senha atualizada. Entre com a nova senha.');return
 }
-await post(k==='Acesso'?'login':'save',d);modal.close();if(k==='Senha'){tab='Visão geral';parent=''}
+await post(k==='Acesso'?'login':['Certificado','Assinar'].includes(k)?'signature':['Plano','Licença'].includes(k)?'central':'save',d);modal.close();if(k==='Senha'){tab='Visão geral';parent=''}
 if(k==='Tarefas'||k==='Gerar prazo'){tab=k==='Tarefas'?'Tarefas':'Prazos';parent=''}
 await load();toast(k==='Contato'?'Solicitação recebida. Aguarde a confirmação da equipe.':k==='Acesso'?'Acesso realizado':'Registro salvo')}catch(err){form.querySelector('[role=alert]').textContent=err.message}finally{submit.disabled=false}
+}
+async function central(){
+ const res=await fetch('/central')
+ if(!res.ok)throw Error('Central indisponível')
+ const offices=await res.json()
+ app.innerHTML='<header>'+brand()+button('Sair','logout','outline')+'</header><section class="panel"><small>ADMINISTRAÇÃO SAAS</small><h2>Escritórios</h2><div class="cards">'+offices.map(x=>'<article><h3>'+esc(x.key)+'</h3>'+(x.available?'<b>'+esc(x.status)+'</b><p>'+esc(x.plan||'Plano não cadastrado')+' · '+money(x.amount||0)+'<br>Vencimento · '+esc(x.date||'—')+'<br>Provedor · '+esc(x.billing||'Sem vínculo')+'<br>'+x.clients+' clientes · '+x.staff+' colaboradores ativos</p>'+(!x.billing?button('Editar plano','Plano:'+x.key):'')+button(x.status==='Ativa'?'Suspender acesso':'Reativar acesso','Licença:'+x.key):'<p>Base indisponível</p>')+'</article>').join('')+'</div></section>'
+ state.offices=offices
+}
+function planForm(k,key){
+ const x=state.offices.find(o=>o.key===key)
+ const status=x.status==='Ativa'?'Suspensa':'Ativa'
+ const info='<p>Escritório · '+esc(key)+'</p>'+hiddenField('key',key)+hiddenField('version',x.version)
+ const input=k==='Plano'?F('title','Plano','text',x.plan)+F('reais','Mensalidade em reais','text',x.amount?(x.amount/100).toFixed(2):'')+F('date','Vencimento','date',x.date):'<p>Nova situação · '+status+'. Essa alteração controla o acesso ao portal e não cancela cobranças externas.</p>'+hiddenField('status',status)
+ form(k,info+input+F('reason','Justificativa para auditoria'),'Confirmar alteração')
+}
+function signing(x){
+ if(x.kind!=='Contratos')return ''
+ let out='<p><a href="/contract/'+x.id+'/original">Baixar original para assinatura ↓</a></p>'
+ if(x.status==='Assinado')return out+'<p><a href="/contract/'+x.id+'/p7s">Baixar assinatura .p7s ↓</a></p>'
+ if(state.staff)return out+button(x.certificate?'Trocar certificado':'Vincular certificado','Certificado:'+x.id)
+ return out+(x.certificate?button('Enviar assinatura .p7s','Assinar:'+x.id):'<p>Aguardando vínculo do certificado pelo escritório.</p>')
 }
 load().catch(()=>app.textContent='Serviço indisponível. Recarregue a página.')

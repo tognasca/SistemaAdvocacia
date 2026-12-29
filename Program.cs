@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 
+if(args is ["--test-release"]){await ReleaseChecks.Run();return;}
 if(args is ["--test-judicial"]){await JudicialChecks.Run();return;}
 if(args is ["--test-recovery"]){await Recovery.Verify();return;}
 if(args is ["--test-billing"]){await BillingChecks.Run();return;}
@@ -19,6 +20,7 @@ if(args is ["--check"]){
 }
 var b=WebApplication.CreateBuilder(args);
 var demo=b.Environment.IsDevelopment();
+if(demo)b.Logging.ClearProviders().AddSimpleConsole();
 if(demo)b.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 var cfg=b.Configuration;
 var site=cfg["OFFICE"]??"aurora";
@@ -41,11 +43,15 @@ b.Services.AddSingleton<Challenge>();
 b.Services.AddSingleton<Recovery>();
 b.Services.AddHttpClient("meta",h=>h.Timeout=TimeSpan.FromSeconds(20)).ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
 b.Services.AddHostedService<Delivery>();
+b.Services.AddHttpClient<Settlement>(h=>h.Timeout=TimeSpan.FromSeconds(20)).ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
+b.Services.AddHostedService<SettlementJob>();
 b.Services.AddHttpClient<Billing>(h=>h.Timeout=TimeSpan.FromSeconds(20)).ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
 b.Services.AddHttpClient<External>(h=>{h.Timeout=TimeSpan.FromSeconds(35);h.MaxResponseContentBufferSize=8000000;}).ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
 b.WebHost.ConfigureKestrel(k=>k.Limits.MaxRequestBodySize=6500000);
 var app=b.Build();
 var hash=new PasswordHasher<string>();
+var registry=new Registry(cfg,site,demo);
+var centralHash=registry.Enabled?hash.HashPassword("central",cfg["CENTRAL_PASSWORD"]!):null;
 var adminHash=hash.HashPassword("admin",admin);
 using(var scope=app.Services.CreateScope()){
  var db=scope.ServiceProvider.GetRequiredService<Office>();
@@ -62,13 +68,22 @@ app.Use(async(c,next)=>{
  var h=c.Response.Headers;
  h["Content-Security-Policy"]="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
  h["X-Content-Type-Options"]="nosniff";h["Cache-Control"]="no-store";h["Referrer-Policy"]="no-referrer";
- if(c.Request.Method=="POST"&&c.Request.Headers["X-Portal"]!="1"){c.Response.StatusCode=403;return;}
+ if(c.Request.Method=="POST"&&c.Request.Path!="/hooks/mercadopago"&&c.Request.Headers["X-Portal"]!="1"){c.Response.StatusCode=403;return;}
  try{await next();}catch(DbUpdateConcurrencyException)when(!c.Response.HasStarted){c.Response.StatusCode=409;await c.Response.WriteAsJsonAsync("Registro alterado. Recarregue.");}
 });
 var gate=new SemaphoreSlim(1);
 if(Office.Local)app.Use(async(c,next)=>{await gate.WaitAsync();try{await next();}finally{gate.Release();}});
 app.UseDefaultFiles();app.UseStaticFiles();app.UseAuthentication();app.UseRateLimiter();
 app.Use(async(c,next)=>{
+ if(c.User.IsInRole("central")&&(!registry.Enabled||!c.User.HasClaim("site",site)||c.Request.Path.Value is not ("/state" or "/central" or "/logout"))){
+ c.Response.StatusCode=403;return;
+ }
+ if(c.Request.Path.Value is "/state" or "/save" or "/signature" or "/recover"||c.Request.Path.StartsWithSegments("/file")||c.Request.Path.StartsWithSegments("/contract")){
+ var check=c.RequestServices.GetRequiredService<Office>();
+ if(!c.User.IsInRole("central")&&check.Rows.Any(x=>x.Site==site&&x.Kind=="Licença"&&x.Status=="Suspensa")){
+ if(c.Request.Path=="/state"){c.User=new ClaimsPrincipal();c.Items["suspended"]=true;}
+ else{c.Response.StatusCode=403;return;}
+ }}
  if(c.User.IsInRole("cliente")||c.User.IsInRole("operador")){
  var roleKind=c.User.IsInRole("operador")?"Colaboradores":"Clientes";
  var db=c.RequestServices.GetRequiredService<Office>();
@@ -79,40 +94,54 @@ app.Use(async(c,next)=>{
  await next();
 });
 IQueryable<Item> Rows(Office d)=>d.Rows.Where(x=>x.Site==site);
+Guid[] Granted(Office d,string? user){
+ var now=DateTime.UtcNow;
+ var ids=Rows(d).Where(x=>x.Kind=="Permissões"&&x.Owner==user&&x.Status=="Ativa"&&x.Parent!=null).Select(x=>new{x.Parent,x.Date}).ToList()
+ .Where(x=>DateTimeOffset.TryParse(x.Date,out var limit)&&limit.UtcDateTime>now).Select(x=>x.Parent!.Value).ToArray();
+ return Rows(d).Where(x=>x.Kind=="Processos"&&ids.Contains(x.Id)&&x.Status!="Sigiloso").Select(x=>x.Id).ToArray();
+}
 bool Staff(HttpContext c)=>c.User.IsInRole("admin")&&c.User.HasClaim("site",site);
 string? Who(HttpContext c)=>c.User.HasClaim("site",site)?c.User.Identity?.Name:null;
 void Audit(Office d,string actor,string action)=>d.Add(new Item{Site=site,Kind="Auditoria",Title=action,Body=actor});
+registry.Map(app,site);
+Signatures.Map(app,site);
+app.MapPost("/hooks/mercadopago",Settlement.Notify);
 app.MapGet("/health",(Office d)=>Office.Local||d.Database.CanConnect()?Results.Ok():Results.StatusCode(503));
 app.MapPost("/recover",(HttpContext c,Office db,Recovery recovery)=>Recovery.Handle(c,db,recovery,cfg,hash)).RequireRateLimiting("form");
 app.MapPost("/login",async Task<IResult>(HttpContext c,Office d,Challenge challenge)=>{
  var f=await c.Request.ReadFormAsync();var name=f["email"].ToString().Trim().ToLowerInvariant();
  var credential=name=="admin"?null:Rows(d).SingleOrDefault(x=>(x.Kind=="Clientes"||x.Kind=="Colaboradores")&&x.Key==name&&x.Status!="Bloqueado");
- var pass=name=="admin"?adminHash:credential?.Secret;
+ var pass=name=="central"?centralHash:name=="admin"?adminHash:credential?.Secret;
  if(hash.VerifyHashedPassword(name,pass??adminHash,f["password"].ToString())==PasswordVerificationResult.Failed||pass==null)return Results.Unauthorized();
  if(cfg.GetValue<bool>("EMAIL_MFA")){
- try{if(!await challenge.Check(name=="admin"?cfg["ADMIN_EMAIL"]!:name,f["code"].ToString()))return Results.BadRequest("Confira o código enviado por e-mail. Validade de cinco minutos.");}
+ try{if(!await challenge.Check(name=="central"?cfg["CENTRAL_EMAIL"]!:name=="admin"?cfg["ADMIN_EMAIL"]!:name,f["code"].ToString()))return Results.BadRequest("Confira o código enviado por e-mail. Validade de cinco minutos.");}
  catch{return Results.BadRequest("Falha no envio do código. Verifique o SMTP.");}}
  var stamp=credential?.Date??"";
  Audit(d,name,"Entrada");await d.Commit();
- await c.SignInAsync("portal",new ClaimsPrincipal(new ClaimsIdentity([new(ClaimTypes.Name,name),new(ClaimTypes.Role,name=="admin"?"admin":credential?.Kind=="Colaboradores"?"operador":"cliente"),new("site",site),new("stamp",stamp)],"portal")));
+ await c.SignInAsync("portal",new ClaimsPrincipal(new ClaimsIdentity([new(ClaimTypes.Name,name),new(ClaimTypes.Role,name=="central"?"central":name=="admin"?"admin":credential?.Kind=="Colaboradores"?"operador":"cliente"),new("site",site),new("stamp",stamp)],"portal")));
  return Results.Ok();
 }).RequireRateLimiting("form");
 app.MapPost("/logout",(HttpContext c)=>c.SignOutAsync("portal"));
 app.MapGet("/state",(HttpContext c,Office d)=>{
  var user=Who(c);var staff=Staff(c);
  var worker=c.User.IsInRole("operador")&&user!=null;
- var rows=Rows(d).Where(x=>staff||worker&&x.Owner==user&&(x.Kind=="Tarefas"||x.Kind=="Horas")||x.Kind=="Site"||(x.Kind=="Artigos"||x.Kind=="Equipe")&&x.Status=="Publicado"||
- !worker&&user!=null&&x.Owner==user&&(x.Kind=="Avisos"||x.Kind=="Contratos"&&(x.Status=="Compartilhado"||x.Status=="Leitura confirmada")||x.Kind=="Financeiro"||x.Kind=="Pagamentos"||x.Kind=="Processos"||x.Kind=="Documentos"||x.Kind=="Agenda"||x.Kind=="Mensagens"||x.Kind=="Movimentos"&&x.Status=="Publicado"))
- .OrderByDescending(x=>x.Created).Select(x=>new{x.Id,x.Kind,x.Title,x.Body,x.Status,x.Date,x.Owner,x.Parent,x.Created,x.Priority,x.Version,x.Minutes,x.Source,x.Settled,amount=x.Kind=="Despesas"||x.Kind=="Financeiro"||x.Kind=="Pagamentos"||x.Kind=="Assinatura"?x.Secret:"",key=x.Kind=="Processos"||x.Kind=="Clientes"||x.Kind=="Colaboradores"?x.Key:""}).ToList();
- return new{user,staff,worker,rows,demo,recovery=Recovery.Enabled(cfg),mfa=cfg.GetValue<bool>("EMAIL_MFA"),office=staff?site:null,integrations=staff?new Dictionary<string,bool>{
- ["Mercado Pago"]=Billing.Ready(cfg),["WhatsApp"]=Delivery.Meta(cfg),["DataJud"]=!string.IsNullOrWhiteSpace(cfg["DATAJUD_KEY"]),["DJEN"]=true,["Escavador"]=!string.IsNullOrEmpty(cfg["ESCAVADOR_KEY"]),["Codilo"]=!string.IsNullOrEmpty(cfg["CODILO_KEY"])&&!string.IsNullOrEmpty(cfg["CODILO_URL"]),
+ var grants=worker?Granted(d,user):Array.Empty<Guid>();
+ var rows=Rows(d).Where(x=>staff||worker&&x.Kind=="Documentos"&&x.Parent.HasValue&&grants.Contains(x.Parent.Value)||worker&&x.Owner==user&&(x.Kind=="Tarefas"||x.Kind=="Horas")||x.Kind=="Site"||(x.Kind=="Artigos"||x.Kind=="Equipe")&&x.Status=="Publicado"||
+ !worker&&user!=null&&x.Owner==user&&(x.Kind=="Privacidade"||x.Kind=="Avisos"||x.Kind=="Contratos"&&(x.Status=="Compartilhado"||x.Status=="Leitura confirmada"||x.Status=="Assinado")||x.Kind=="Financeiro"||x.Kind=="Pagamentos"||x.Kind=="Processos"||x.Kind=="Documentos"||x.Kind=="Agenda"||x.Kind=="Mensagens"||x.Kind=="Movimentos"&&x.Status=="Publicado"))
+ .OrderByDescending(x=>x.Created).Select(x=>new{x.Id,x.Kind,x.Title,x.Body,x.Status,x.Date,x.Owner,x.Parent,x.Created,x.Priority,x.Version,x.Minutes,x.Source,x.Settled,certificate=x.Kind=="Contratos"&&x.Secret!="",amount=x.Kind=="Parcelas"||x.Kind=="Despesas"||x.Kind=="Financeiro"||x.Kind=="Pagamentos"||x.Kind=="Assinatura"?x.Secret:"",key=x.Kind=="Processos"||x.Kind=="Clientes"||x.Kind=="Colaboradores"?x.Key:""}).ToList();
+ return new{central=c.User.IsInRole("central"),suspended=c.Items.ContainsKey("suspended"),user,staff,worker,rows,demo,recovery=Recovery.Enabled(cfg),mfa=cfg.GetValue<bool>("EMAIL_MFA"),office=staff?site:null,integrations=staff?new Dictionary<string,bool>{
+ ["ClamAV"]=!string.IsNullOrWhiteSpace(cfg["CLAM_HOST"]),["Webhook MP"]=!string.IsNullOrWhiteSpace(cfg["MP_WEBHOOK_SECRET"]),["Mercado Pago"]=Billing.Ready(cfg),["WhatsApp"]=Delivery.Meta(cfg),["DataJud"]=!string.IsNullOrWhiteSpace(cfg["DATAJUD_KEY"]),["DJEN"]=true,["Escavador"]=!string.IsNullOrEmpty(cfg["ESCAVADOR_KEY"]),["Codilo"]=!string.IsNullOrEmpty(cfg["CODILO_KEY"])&&!string.IsNullOrEmpty(cfg["CODILO_URL"]),
  ["OpenAI"]=cfg.GetValue<bool>("AI_ENABLED")&&!string.IsNullOrEmpty(cfg["OPENAI_API_KEY"]),["SMTP"]=!string.IsNullOrEmpty(cfg["SMTP_HOST"]),["PostgreSQL"]=!Office.Local}:null,jud=staff&&!string.IsNullOrWhiteSpace(cfg["DATAJUD_KEY"]),interval=MonitorJud.Interval(cfg)};
 });
 app.MapGet("/file/{id:guid}",async Task<IResult>(Guid id,HttpContext c,Office d)=>{
  var user=Who(c);var staff=Staff(c);
- if(user==null||c.User.IsInRole("operador"))return Results.Unauthorized();
- var doc=Rows(d).SingleOrDefault(x=>x.Id==id&&x.Kind=="Documentos"&&(staff||x.Owner==user));
+ if(user==null)return Results.Unauthorized();
+ var isWorker=c.User.IsInRole("operador");
+ var grants=isWorker?Granted(d,user):Array.Empty<Guid>();
+ if(isWorker&&grants.Length==0)return Results.Unauthorized();
+ var doc=Rows(d).SingleOrDefault(x=>x.Id==id&&x.Kind=="Documentos"&&(staff||!isWorker&&x.Owner==user||isWorker&&x.Parent.HasValue&&grants.Contains(x.Parent.Value)));
  if(doc?.Bytes==null)return Results.NotFound();
+ if(!await FilesGuard.Clean(doc.Bytes,cfg,demo))return Results.StatusCode(503);
  Audit(d,user,"Download "+id);await d.Commit();
  return Results.File(doc.Bytes,"application/octet-stream",doc.Title);
 });
@@ -122,6 +151,32 @@ app.MapPost("/save",async Task<IResult>(HttpContext c,Office d,Judicial jud,Exte
  string V(string k)=>f[k].ToString().Trim();
  var kind=V("kind");var user=Who(c);var staff=Staff(c);
  var worker=c.User.IsInRole("operador")&&user!=null;
+ if(kind is "Permissões" or "Revogar" or "Privacidade"){
+ if(kind=="Privacidade"){
+ if(user==null||staff||worker)return Results.Unauthorized();
+ if(V("title") is not ("Acesso" or "Correção" or "Exclusão" or "Revogação")||V("body").Length is <1 or >1500)return Results.BadRequest("Confira o pedido.");
+ var ticket=new Item{Site=site,Kind=kind,Title=V("title"),Body=V("body"),Owner=user,Status="Recebida"};
+ d.Add(ticket);Audit(d,user,"Solicitação de privacidade "+ticket.Id);
+ }else{
+ if(!staff)return Results.Unauthorized();
+ if(!Guid.TryParse(V("id"),out var targetId))return Results.BadRequest();
+ if(kind=="Revogar"){
+ var grant=Rows(d).SingleOrDefault(x=>x.Id==targetId&&x.Kind=="Permissões");
+ if(grant==null)return Results.NotFound();
+ grant.Status="Revogada";Audit(d,user!,"Revogação "+targetId);
+ }else{
+ var recipient=V("owner");
+ var proc=Rows(d).SingleOrDefault(x=>x.Kind=="Processos"&&x.Id==targetId&&x.Status!="Sigiloso");
+ if(proc==null||!Rows(d).Any(x=>x.Kind=="Colaboradores"&&x.Status=="Ativo"&&x.Key==recipient))return Results.BadRequest("Processo ou colaborador indisponível.");
+ if(!int.TryParse(V("days"),out int days)||days is <1 or >30||V("body").Length is <5 or >350)return Results.BadRequest("Informe a duração e o motivo.");
+ var key=targetId+"/"+recipient;
+ var grant=Rows(d).SingleOrDefault(x=>x.Kind=="Permissões"&&x.Key==key);
+ if(grant==null){grant=new Item{Site=site,Kind=kind,Key=key,Parent=targetId,Owner=recipient,Title="Documentos · "+proc.Title};d.Add(grant);}
+ grant.Date=DateTime.UtcNow.AddDays(days).ToString("O");grant.Body=V("body");grant.Status="Ativa";
+ Audit(d,user!,"Acesso a documentos "+targetId+" · "+recipient+" · "+days+" dias");
+ }}
+ await d.Commit();return Results.Ok();
+ }
  if(kind is "Checkout" or "Conciliar"){
  if(!staff)return Results.Unauthorized();
  return await c.RequestServices.GetRequiredService<Billing>().Handle(d,site,f);
@@ -236,14 +291,18 @@ app.MapPost("/save",async Task<IResult>(HttpContext c,Office d,Judicial jud,Exte
  try{await jud.Pull(old,d);}catch{return Results.BadRequest("Consulta indisponível. Confira tribunal, chave, rede e cobertura.");}
  }else{
  if(old.Kind=="Assinatura"&&Rows(d).Any(x=>x.Kind=="Recorrência"&&x.Site==site))return Results.BadRequest("Gerencie a recorrência no Mercado Pago e consulte o status.");
- if(old.Kind is "Recorrência" or "Tarefas" or "Horas" or "Despesas" or "Auditoria" or "Site" or "Financeiro" or "Pagamentos" or "Envios"||V("status").Length is 0 or >50)return Results.BadRequest();
+ if(old.Kind=="Privacidade"&&V("status") is not ("Em análise" or "Respondida" or "Concluída"))return Results.BadRequest();
+ if(old.Kind is "Permissões" or "Evento MP" or "Parcelas" or "Licença" or "Recorrência" or "Tarefas" or "Horas" or "Despesas" or "Auditoria" or "Site" or "Financeiro" or "Pagamentos" or "Envios"||V("status").Length is 0 or >50)return Results.BadRequest();
  if(old.Kind is "Clientes" or "Colaboradores"){
  if(old.Kind=="Colaboradores"&&V("status")=="Bloqueado"&&Rows(d).Any(x=>x.Kind=="Tarefas"&&x.Owner==old.Key&&x.Status!="Concluída"))return Results.BadRequest("Reatribua as tarefas em aberto antes de bloquear.");
  if(V("status") is not ("Bloqueado" or "Ativo"))return Results.BadRequest();
  old.Date=Guid.NewGuid().ToString();
  }
- if(old.Kind=="Contratos"&&V("status")=="Leitura confirmada")return Results.BadRequest();
+ if(old.Kind=="Contratos"&&(old.Bytes!=null||V("status") is not ("Compartilhado" or "Arquivado")))return Results.BadRequest();
  if(old.Status!=V("status")&&(old.Kind=="Movimentos"&&V("status")=="Publicado"||old.Kind=="Contratos"&&V("status")=="Compartilhado"))Delivery.Queue(d,old,cfg);
+ if(old.Kind=="Processos"&&V("status")=="Sigiloso"||old.Kind=="Colaboradores"&&V("status")=="Bloqueado"){
+ foreach(var permission in Rows(d).Where(x=>x.Kind=="Permissões"&&x.Status=="Ativa"&&(x.Parent==old.Id||x.Owner==old.Key)).ToList())permission.Status="Revogada";
+ }
  if(old.Kind=="Agenda")old.Key=V("status")=="Cancelado"?old.Id.ToString():old.Date;
  old.Status=V("status");
  }
@@ -290,6 +349,7 @@ app.MapPost("/save",async Task<IResult>(HttpContext c,Office d,Judicial jud,Exte
  using var ms=new MemoryStream();await file.CopyToAsync(ms);
  row.Bytes=ms.ToArray();
  if(!row.Bytes.AsSpan().StartsWith("%PDF-"u8))return Results.BadRequest("Envie um PDF.");
+ if(!await FilesGuard.Clean(row.Bytes,cfg,demo))return Results.BadRequest("Arquivo bloqueado ou antivírus indisponível.");
  row.Title=Path.GetFileNameWithoutExtension(file.FileName)+".pdf";
  }
  if(kind is "Prazos" or "Agenda"&&!DateTime.TryParse(row.Date,out _))return Results.BadRequest("Informe a data.");

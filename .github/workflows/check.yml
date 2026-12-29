@@ -17,10 +17,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: node preflight.cjs --test
       - run: dotnet build -c Release
       - run: dotnet bin/Release/net10.0/Advocacia.dll --test-billing
       - run: dotnet bin/Release/net10.0/Advocacia.dll --test-recovery
       - run: dotnet bin/Release/net10.0/Advocacia.dll --test-judicial
+      - run: dotnet bin/Release/net10.0/Advocacia.dll --test-release
       - run: npm install --no-save playwright@1.58.2
       - run: |
           dotnet bin/Release/net10.0/Advocacia.dll &
@@ -28,6 +30,21 @@ jobs:
           node test.cjs
           node isolation.cjs
         env:
+          CENTRAL_PASSWORD: ci-isolated-local-2026
+          CENTRAL_OFFICES: '{"isolated-test":"shared"}'
           ASPNETCORE_ENVIRONMENT: Development
           ASPNETCORE_URLS: http://127.0.0.1:5274
           DB: Host=127.0.0.1;Username=postgres;Database=postgres;Password=ci-only
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ADMIN_PASSWORD: testing-only-local-admin
+      PG_PASSWORD: testing-only-database
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose --profile tunnel --profile backup config -q
+      - run: docker compose up -d --build --wait --wait-timeout 300
+      - run: curl --fail http://127.0.0.1:5280/health
+      - if: always()
+        run: docker compose down

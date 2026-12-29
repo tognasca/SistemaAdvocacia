@@ -40,3 +40,14 @@ A validação usa dados sintéticos e não comprova adequação jurídica ou seg
 | Fontes judiciais | Respostas sintéticas de DataJud, DJEN, Escavador e formato normalizado de Codilo. Verificados paginação DJEN, CNJ divergente, conferência antes de publicar, duplicidade e sigilo. |
 
 O comparativo está em COMPARATIVO.md. Esta rodada não certifica segurança em produção, qualidade dos cadastros reais, cobertura dos tribunais ou conformidade jurídica. Docker Compose config passou. O daemon não permitiu iniciar contêineres. A execução com serviços externos ainda depende de homologação e de credenciais configuradas no servidor.
+
+## 29/12/2026 · Central, contratos, permissões e conciliação
+
+- Release .NET 10 compilado sem erros ou avisos. Verificador de configuração passou no cenário básico e nos nove cenários inválidos.
+- Ambiente local com PostgreSQL 18. Testes de autenticação, revisão, sigilo de registros internos, deduplicação, contrato original, rejeição de arquivo de assinatura inválido, controle de documentos por processo, revogação, solicitações de privacidade, financeiro e tarefas passaram.
+- Chrome via Playwright em 390 e 1366 px. Navegação, criação e filtro de tarefa, download de CSV e largura das telas testadas passaram.
+- Duas instâncias de teste na mesma base. Alteração e conflito de versão do plano, suspensão e reativação, acesso à central, isolamento de registros, PDF e sessão testados.
+- Testes locais com certificado efêmero e raiz própria exclusiva do teste. Verificadas aceitação da assinatura correta, rejeição de conteúdo alterado e de certificado divergente. Testado bloqueio sem scanner fora do ambiente de desenvolvimento.
+- Dados simulados para validação de autenticação de webhook, repetição de parcela, estorno, divergência de valor, checkout, recuperação de senha e provedores judiciais. Sem cobrança ou comunicação externa.
+
+O acesso ao Docker Desktop foi negado na sessão. O teste de Compose foi adicionado ao workflow e exige confirmação no GitHub. Continuam sem homologação a atualização real do ClamAV, a cadeia e a consulta de revogação do certificado de produção, as credenciais, os webhooks reais e a publicação HTTPS no domínio definitivo. Os testes não constituem auditoria independente nem certificação jurídica.

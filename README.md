@@ -57,7 +57,7 @@ O perfil backup executa pg_dump ao iniciar e a cada 24 horas. A validação do c
 
 ## Rotina da equipe
 
-Colaboradores é a área de contas internas e Equipe contém os perfis públicos. Cada endereço de e-mail pode ter um único papel por escritório. A gestão enxerga todos os registros. O colaborador recebe somente as próprias tarefas, seus apontamentos e o conteúdo público. O cliente não recebe despesas, tarefas, horas ou prazos internos. Ao bloquear um membro, reatribua antes as pendências.
+Colaboradores é a área de contas internas e Equipe contém os perfis públicos. Cada endereço de e-mail pode ter um único papel por escritório. A gestão enxerga todos os registros. O colaborador recebe as próprias tarefas, seus apontamentos, o conteúdo público e os PDFs de processos com permissão expressa e vigente. O cliente não recebe despesas, tarefas, horas ou prazos internos. Ao bloquear um membro, reatribua antes as pendências.
 
 Em Publicações ou Movimentos, escolha Criar prazo para registrar uma providência em revisão. Valide a data com o advogado e crie a tarefa vinculada. O quadro aceita filtros por período, responsável e texto. Os horários das tarefas seguem Brasília. Concluir uma tarefa não baixa o prazo judicial. Somente a gestão encerra e reabre tarefas. O registro de horas é manual e não gera cobrança automática.
 
@@ -69,12 +69,38 @@ Com SMTP_HOST e SMTP_FROM configurados, a tela de entrada oferece recuperação 
 
 Configure MP_ACCESS_TOKEN e MP_BACK_URL (HTTPS) somente no ambiente do servidor. Teste primeiro com contas do ambiente de testes. Cadastre o plano e o valor mensal em reais, confirme a solicitação e encaminhe o pagador ao checkout. O título do plano e o e-mail do pagador são enviados ao Mercado Pago. Não use dados de processos no título. A data do plano local é administrativa. O calendário de cobranças é definido pelo provedor após a adesão.
 
-A situação administrativa local é distinta da autorização do provedor. Consulte manualmente em Assinatura. Uma autorização não é comprovante de recebimento. Se uma chamada falhar, confira primeiro o painel externo e concilie pelo ID da assinatura. O sistema bloqueia novas criações para aquele plano enquanto houver um vínculo. Suspensão, cancelamento e troca de plano devem ser tratados no provedor. A conciliação automática de parcelas não está disponível.
+A situação administrativa local é distinta da autorização do provedor. Consulte manualmente em Assinatura. Uma autorização não é comprovante de recebimento. Se uma chamada falhar, confira primeiro o painel externo e concilie pelo ID da assinatura. O sistema bloqueia novas criações para aquele plano enquanto houver um vínculo. Suspensão, cancelamento e troca de plano devem ser tratados no provedor. Consulte Parcelas para acompanhar o processamento automático descrito abaixo.
 
 ## Testes adicionais
 
 Execute `dotnet bin/Release/net10.0/Advocacia.dll --test-judicial`, `dotnet bin/Release/net10.0/Advocacia.dll --test-billing` e `dotnet bin/Release/net10.0/Advocacia.dll --test-recovery` para simulações locais sem tráfego externo. Para testar isolamento, após test.cjs, execute `node isolation.cjs` na mesma sessão Development com a variável DB apontando para um banco descartável. O script inicia uma segunda instância na porta 5398 e grava dados sintéticos.
 
+## Operação e segurança · 29/12
+
+### Central SaaS
+
+Ative apenas na instância de gestão. Configure CENTRAL_PASSWORD exclusiva com pelo menos 16 caracteres, CENTRAL_EMAIL e EMAIL_MFA=true com SMTP operacional. Acesse como central. A instância local aparece automaticamente. Para incluir outras bases provisionadas, configure CENTRAL_OFFICES como objeto JSON. As chaves são identificadores de escritório e os valores são strings de conexão Npgsql mantidas no servidor. Use o valor shared apenas para escritórios que realmente compartilham a base. Não use URLs ou credenciais enviadas pelo navegador. Proteja a configuração fora do Git e limite os privilégios das contas do banco.
+
+A central exibe contagens, plano, valor e situação. O vínculo com o gateway impede alterações locais do plano. Suspender a licença bloqueia o acesso aos dados do escritório, inclusive pelo administrador, preservando o site público. A reativação é manual. Isso não cancela assinaturas, notificações nem monitoramento. Instâncias novas precisam de provisionamento e migração antes do cadastro na central.
+
+### Permissões e privacidade
+
+Em Processos, a gestão libera leitura de PDFs a um colaborador ativo por 1 a 30 dias. A permissão cobre documentos vinculados ao processo durante o período, inclusive novos anexos. Em Permissões é possível revogá-la. Bloqueio de conta ou mudança para sigiloso revoga o vínculo. Downloads são auditados. Cópias já baixadas permanecem fora do controle do portal.
+
+O cliente pode solicitar acesso, correção, exclusão ou revogação e exportar seus registros visíveis em JSON. A gestão acompanha os protocolos em Privacidade. O escritório deve analisar o pedido, executar as medidas cabíveis e responder. A troca de situação não apaga dados nem comprova conformidade legal.
+
+### Contratos e arquivos
+
+O Compose inclui ClamAV na rede interna. Em produção, configure CLAM_HOST e CLAM_PORT se usar infraestrutura própria. Os PDFs são verificados ao enviar e baixar. O envio de assinatura também passa pelo antivírus. Falha de comunicação ou detecção impede a operação. Em Development sem CLAM_HOST, a leitura e o envio de teste dispensam o scanner. Antes de usar dados reais, confirme a atualização das definições e a conectividade.
+
+A gestão verifica a identidade do titular por canal independente e vincula a impressão SHA-256 do certificado ao contrato. O cliente baixa o original TXT e assina os bytes exatos no assinador externo, sem alterar codificação nem quebras de linha. O portal recebe apenas a assinatura destacada CMS em .p7s com o certificado. Não envie senha, chave privada ou arquivo .pfx. São conferidos certificado vinculado, integridade, algoritmo de resumo, uso de chave, cadeia confiável e revogação online. Configure as raízes confiáveis no servidor e inclua os intermediários na assinatura. Sem validação, o contrato não passa para Assinado. O fluxo não fornece carimbo do tempo, verificação jurídica da identidade ou certificação independente de conformidade ICP-Brasil.
+
+### Parcelas
+
+Configure MP_WEBHOOK_SECRET exclusivo e o endpoint HTTPS /hooks/mercadopago. O sistema valida o cabeçalho de assinatura, data.id, x-request-id e a janela de cinco minutos. Mantenha o relógio sincronizado. Eventos repetidos com o mesmo identificador são ignorados. O corpo recebido não determina valores ou autorização. O worker em PostgreSQL consulta a assinatura vinculada e as parcelas no Mercado Pago na próxima rodada de 30 segundos e também a cada 15 minutos. São aceitas até 100 páginas de 15 parcelas por ciclo. Conflitos são reprocessados. Divergências, recusas e estornos aparecem em Parcelas. Não há emissão de pagamentos nem baixa de honorários de clientes nesse fluxo.
+
+Teste local adicional com `dotnet bin/Release/net10.0/Advocacia.dll --test-release`. As verificações usam dados efêmeros e simulados.
+
 ## Antes da comercialização
 
-Consulte VALIDACAO.md. A implementação mantém ASP.NET Core, EF Core e frontend em JavaScript. Não há migração para Next.js, permissões customizáveis por pasta, administração global de múltiplos planos, conciliação bancária automática, webhooks comerciais, assinatura certificada ou antivírus de anexos. Não publique dados reais antes de revisão técnica e jurídica.
+Consulte VALIDACAO.md. A implementação mantém ASP.NET Core, EF Core e frontend em JavaScript. O frontend continua em JavaScript. Os acessos temporários são por processo. Os planos são administrados por escritório. A conciliação cobre as parcelas da assinatura no provedor, sem importar extratos bancários. Não publique dados reais antes de revisão técnica e jurídica.

@@ -16,7 +16,7 @@ function inspect(env, office) {
   if (env.OFFICE !== office) errors.push('OFFICE divergente')
   if (has('ADMIN_PASSWORD') && (env.ADMIN_PASSWORD.length<12 || env.ADMIN_PASSWORD==='Aurora!Demo2027')) errors.push('ADMIN_PASSWORD inválida')
   if (has('PG_PASSWORD') && /[;\r\n]/.test(env.PG_PASSWORD)) errors.push('PG_PASSWORD incompatível com a conexão')
-  for (const key of ['SMTP_PORT','WEB_PORT']) if(has(key)&&(!/^\d+$/.test(env[key])||+env[key]<1||+env[key]>65535))errors.push(key+' inválida')
+  for (const key of ['SMTP_PORT','WEB_PORT','CLAM_PORT']) if(has(key)&&(!/^\d+$/.test(env[key])||+env[key]<1||+env[key]>65535))errors.push(key+' inválida')
   if(has('SYNC_MINUTES')&&!['0','30','60','360','720','1440'].includes(env.SYNC_MINUTES))errors.push('SYNC_MINUTES inválido')
   for(const key of ['AI_ENABLED','EMAIL_MFA'])if(has(key)&&!/^true$|^false$/i.test(env[key]))errors.push(key+' inválido')
   const mfa = /^true$/i.test(env.EMAIL_MFA)
@@ -24,7 +24,15 @@ function inspect(env, office) {
   group(['SMTP_HOST','SMTP_USER','SMTP_PASSWORD','SMTP_FROM'],mfa)
   group(['WA_TOKEN','WA_VERSION','WA_PHONE_ID','WA_TEMPLATE'])
   group(['CODILO_KEY','CODILO_URL'])
-  group(['MP_ACCESS_TOKEN','MP_BACK_URL'])
+  group(['MP_ACCESS_TOKEN','MP_BACK_URL','MP_WEBHOOK_SECRET'])
+  group(['CENTRAL_PASSWORD','CENTRAL_EMAIL'],has('CENTRAL_OFFICES'))
+  if(has('CENTRAL_PASSWORD')&&(!mfa||env.CENTRAL_PASSWORD.length<16||env.CENTRAL_PASSWORD===env.ADMIN_PASSWORD))errors.push('Central exige MFA e senha exclusiva de no mínimo 16 caracteres')
+  if(has('CENTRAL_OFFICES')){
+    try{
+      const offices=JSON.parse(env.CENTRAL_OFFICES)
+      if(!offices||typeof offices!=='object'||Array.isArray(offices)||Object.entries(offices).some(([name,connection])=>name===office||!/^[a-z][a-z0-9-]{1,40}$/.test(name)||typeof connection!=='string'||!connection))throw Error()
+    }catch{errors.push('CENTRAL_OFFICES inválido')}
+  }
   if(/^true$/i.test(env.AI_ENABLED))requireKeys(['OPENAI_API_KEY'])
   for(const key of ['MP_BACK_URL','CODILO_URL'])if(has(key)&&(!URL.canParse(env[key])||new URL(env[key]).protocol!=='https:'))errors.push(key+' exige HTTPS')
   if(has('CODILO_URL')&&!env.CODILO_URL.includes('{cnj}'))errors.push('CODILO_URL sem marcador {cnj}')
@@ -34,10 +42,10 @@ const office = process.argv[2]
 if(office==='--test'){
   const sample={OFFICE:'demo',PG_PASSWORD:'teste',ADMIN_PASSWORD:'teste-apenas-local'}
   assert.deepEqual(inspect(sample,'demo'),[])
-  for(const [input,missing] of [[{EMAIL_MFA:'true'},'ADMIN_EMAIL'],[{MP_ACCESS_TOKEN:'teste'},'MP_BACK_URL'],[{WA_TOKEN:'teste'},'WA_VERSION'],[{AI_ENABLED:'true'},'OPENAI_API_KEY'],[{WEB_PORT:'65536'},'WEB_PORT'],[{OFFICE:'outra'},'OFFICE']]){
+  for(const [input,missing] of [[{EMAIL_MFA:'true'},'ADMIN_EMAIL'],[{MP_ACCESS_TOKEN:'teste'},'MP_BACK_URL'],[{WA_TOKEN:'teste'},'WA_VERSION'],[{AI_ENABLED:'true'},'OPENAI_API_KEY'],[{WEB_PORT:'65536'},'WEB_PORT'],[{OFFICE:'outra'},'OFFICE'],[{CENTRAL_PASSWORD:'teste'},'Central'],[{CENTRAL_OFFICES:'[]'},'CENTRAL_OFFICES'],[{MP_ACCESS_TOKEN:'x',MP_BACK_URL:'https://example.org'},'MP_WEBHOOK_SECRET']]){
     assert(inspect({...sample,...input},'demo').some(m=>m.startsWith(missing)))
   }
-  console.log('PASS configuração básica e seis cenários inválidos')
+  console.log('PASS configuração básica e nove cenários inválidos')
 }else{
   if(!/^[a-z][a-z0-9-]{1,40}$/.test(office||'')||office==='example')throw Error('Use node preflight.cjs nome-do-escritorio')
   const filename=path.join(__dirname,'.env.'+office)
